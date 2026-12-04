@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SecureCheck — Password Strength Checker</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <div class="page-wrapper">
+        <header class="topbar">
+            <div class="brand">
+                <div class="brand-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+                        <path d="M9 12l2 2 4-4"></path>
+                    </svg>
+                </div>
+                <div>
+                    <h1>SecureCheck</h1>
+                    <p class="subtitle">Privacy-First Password Strength Checker</p>
+                </div>
+            </div>
+
+            <nav class="nav-links" aria-label="Primary Navigation">
+                <a href="index.html" class="nav-link active" aria-current="page">Password Checker</a>
+                <a href="analytics.html" class="nav-link">Analysis</a>
+            </nav>
+
+            <div class="status-group">
+                <!-- <span class="privacy-pill" title="Password evaluation runs 100% inside your browser">
+                    <span class="dot dot-shield"></span>
+                    Client-Side Only
+                </span> -->
+                <span id="api-status-badge" class="api-badge api-checking" role="status">
+                    <span class="dot"></span>
+                    <span id="api-status-text">Checking API...</span>
+                </span>
+            </div>
+        </header>
+
+        <main class="single-column">
+            <section class="card checker-card" aria-labelledby="checker-heading">
+                <div class="card-header">
+                    <div>
+                        <h2 id="checker-heading">Password Strength Checker</h2>
+                        <p class="card-desc">
+                            Enter a password below. Evaluation happens locally in your browser — your password is never transmitted or stored.
+                        </p>
+                    </div>
+                    <a href="analytics.html" class="secondary-btn nav-cta">View Analysis &rarr;</a>
+                </div>
+
+                <form id="password-form" class="checker-form" novalidate>
+                    <label for="password-input" class="input-label">Enter Password to Evaluate</label>
+                    <div class="input-group">
+                        <input
+                            type="password"
+                            id="password-input"
+                            class="password-input"
+                            placeholder="Type a password to test..."
+                            autocomplete="off"
+                            autocorrect="off"
+                            autocapitalize="off"
+                            spellcheck="false"
+                        >
+                        <button
+                            type="button"
+                            id="toggle-visibility-btn"
+                            class="icon-btn"
+                            aria-label="Show password"
+                            aria-pressed="false"
+                            title="Show / Hide Password"
+                        >
+                            <svg id="eye-open-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+                                <circle cx="12" cy="12" r="3"></circle>
+                            </svg>
+                            <svg id="eye-closed-icon" class="hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"></path>
+                                <line x1="1" y1="1" x2="23" y2="23"></line>
+                            </svg>
+                        </button>
+                        <button type="submit" id="check-btn" class="primary-btn">
+                            Check Password
+                        </button>
+                    </div>
+                </form>
+
+                <!-- Strength Meter & Result -->
+                <div class="strength-panel" aria-live="polite">
+                    <div class="strength-header">
+                        <span class="strength-title">Strength Result:</span>
+                        <span id="strength-badge" class="strength-badge badge-idle">Not Checked</span>
+                    </div>
+                    <div class="meter-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="strength-progressbar">
+                        <div id="strength-fill" class="meter-fill"></div>
+                    </div>
+                    <p id="strength-summary" class="strength-summary">
+                        Type a password to see live requirements feedback, then click <strong>Check Password</strong> to record the anonymous strength category.
+                    </p>
+                </div>
+
+                <!-- API Submission Feedback -->
+                <div id="submit-feedback" class="submit-feedback hidden" role="status"></div>
+
+                <!-- Requirements Checklist & Suggestions -->
+                <div class="analysis-columns">
+                    <div class="analysis-box">
+                        <h3>Requirements Checklist</h3>
+                        <ul id="requirements-list" class="checklist">
+                            <li data-rule="length"><span class="check-icon">○</span> At least 8 characters (12+ recommended)</li>
+                            <li data-rule="uppercase"><span class="check-icon">○</span> Uppercase letter (A–Z)</li>
+                            <li data-rule="lowercase"><span class="check-icon">○</span> Lowercase letter (a–z)</li>
+                            <li data-rule="number"><span class="check-icon">○</span> Number (0–9)</li>
+                            <li data-rule="special"><span class="check-icon">○</span> Special character (!@#$%^&amp;*)</li>
+                            <li data-rule="notCommon"><span class="check-icon">○</span> Not a common password</li>
+                            <li data-rule="noPatterns"><span class="check-icon">○</span> No predictable patterns</li>
+                        </ul>
+                    </div>
+
+                    <div class="analysis-box">
+                        <h3>Improvement Suggestions</h3>
+                        <ul id="suggestions-list" class="suggestions">
+                            <li class="suggestion-muted">Enter a password to view personalized improvement tips.</li>
+                        </ul>
+                    </div>
+                </div>
+
+            </section>
+        </main>
+
+     
+    </div>
+
+    <script src="script.js"></script>
+</body>
+</html>
