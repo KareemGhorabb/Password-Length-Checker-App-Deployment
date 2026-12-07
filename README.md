@@ -29,6 +29,12 @@ project/
 │   └── script.js           # Client-side password evaluator & Canvas chart
 ├── .env.example            # Template environment file
 ├── .gitignore
+├── Dockerfile              # Container image definition for Flask + frontend
+├── deploy-ubuntu-nginx.sh  # Automated Ubuntu VM + Gunicorn + MySQL + Nginx setup
+├── deploy-docker.sh        # Automated two-container Docker deployment script
+├── UBUNTU_SETUP.md         # Step-by-step manual Ubuntu + Nginx setup guide
+├── SecureCheck-Docker-Deployment-Guide.pdf
+├── SecureCheck-VM-vs-Containers-Comparison.pdf
 └── README.md
 ```
 
@@ -104,7 +110,146 @@ Then open **`http://127.0.0.1:5000`** in your browser.
 
 ---
 
-## 6. REST API Endpoints
+## 6. Running on Ubuntu VM with Nginx
+
+For full step-by-step instructions, see [`UBUNTU_SETUP.md`](UBUNTU_SETUP.md).
+
+### Option A: Automated Setup Script (Recommended)
+
+Run [`deploy-ubuntu-nginx.sh`](deploy-ubuntu-nginx.sh) on the Ubuntu VM. It installs `mysql-server`, `nginx`, Python dependencies (automatically provisioning Python 3.12 via `uv` on older Ubuntu versions such as 20.04), configures `securecheck.service` (Gunicorn on `127.0.0.1:5001`), and sets up Nginx on port `80`:
+
+```bash
+chmod +x deploy-ubuntu-nginx.sh
+DB_PASSWORD='YOUR_STRONG_PASSWORD' ./deploy-ubuntu-nginx.sh
+```
+
+### Option B: Manual Setup (from [`UBUNTU_SETUP.md`](UBUNTU_SETUP.md))
+
+1. **Install system packages and start MySQL:**
+   ```bash
+   sudo apt update
+   sudo apt install -y python3 python3-venv python3-pip mysql-server nginx
+   sudo systemctl enable --now mysql nginx
+   ```
+   *(Note: [`backend/requirements.txt`](backend/requirements.txt) and Python union type hints require Python &ge; 3.10; on Ubuntu 20.04 use Python 3.12 or [`deploy-ubuntu-nginx.sh`](deploy-ubuntu-nginx.sh).)*
+
+2. **Import the schema and create the MySQL user:**
+   ```bash
+   sudo mysql < database/schema.sql
+   sudo mysql -e "CREATE USER IF NOT EXISTS 'securecheck_user'@'localhost' IDENTIFIED BY 'YOUR_STRONG_PASSWORD';"
+   sudo mysql -e "CREATE USER IF NOT EXISTS 'securecheck_user'@'127.0.0.1' IDENTIFIED BY 'YOUR_STRONG_PASSWORD';"
+   sudo mysql -e "GRANT ALL PRIVILEGES ON securecheck.* TO 'securecheck_user'@'localhost';"
+   sudo mysql -e "GRANT ALL PRIVILEGES ON securecheck.* TO 'securecheck_user'@'127.0.0.1';"
+   sudo mysql -e "FLUSH PRIVILEGES;"
+   ```
+
+3. **Configure `.env` and install Python dependencies:**
+   ```bash
+   cp .env.example .env
+   sed -i 's/DB_PASSWORD=.*/DB_PASSWORD=YOUR_STRONG_PASSWORD/' .env
+   python3 -m venv .venv
+   source .venv/bin/activate
+   pip install -r backend/requirements.txt
+   ```
+
+4. **Start the backend:**
+   ```bash
+   # Foreground (testing)
+   python3 backend/app.py
+
+   # Or background (keeps running after closing SSH)
+   nohup .venv/bin/python backend/app.py > app.log 2>&1 < /dev/null &
+   ```
+
+5. **Configure Nginx (`/etc/nginx/sites-available/securecheck`) as a reverse proxy:**
+   ```nginx
+   server {
+       listen 80;
+       server_name _;
+
+       location / {
+           proxy_pass http://127.0.0.1:5000;
+           proxy_set_header Host $host;
+           proxy_set_header X-Real-IP $remote_addr;
+           proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+           proxy_set_header X-Forwarded-Proto $scheme;
+       }
+   }
+   ```
+   Enable the site and reload Nginx:
+   ```bash
+   sudo ln -sf /etc/nginx/sites-available/securecheck /etc/nginx/sites-enabled/securecheck
+   sudo rm -f /etc/nginx/sites-enabled/default
+   sudo nginx -t
+   sudo systemctl restart nginx
+   ```
+   *(If running alongside the Docker deployment below, run the VM backend on port `5001` and set `proxy_pass http://127.0.0.1:5001;` so it does not collide with Docker's port `5000`.)*
+
+6. **Verify:**
+   ```bash
+   curl http://127.0.0.1/api/health
+   ```
+   Then open **`http://<UBUNTU_IP>`** in your browser.
+
+---
+
+## 7. Running with Docker Containers
+
+This deployment runs the Flask application ([`Dockerfile`](Dockerfile)) and MySQL 8.0 as **two containers on the same Docker network** (`securecheck-net`), storing MySQL data in a **named volume** (`securecheck-db-data`) so data survives container restarts.
+
+### Option A: Automated Docker Script
+
+```bash
+chmod +x deploy-docker.sh
+DB_PASSWORD='YOUR_STRONG_PASSWORD' MYSQL_ROOT_PASSWORD='YOUR_ROOT_PASSWORD' ./deploy-docker.sh
+```
+
+### Option B: Manual Docker Commands
+
+1. **Create the shared network and persistent volume:**
+   ```bash
+   docker network create securecheck-net
+   docker volume create securecheck-db-data
+   ```
+
+2. **Start the MySQL container (`securecheck-db`) with the volume and schema:**
+   ```bash
+   docker run -d --name securecheck-db --network securecheck-net \
+     -e MYSQL_ROOT_PASSWORD='YOUR_ROOT_PASSWORD' \
+     -e MYSQL_DATABASE=securecheck \
+     -e MYSQL_USER=securecheck_user \
+     -e MYSQL_PASSWORD='YOUR_STRONG_PASSWORD' \
+     -v securecheck-db-data:/var/lib/mysql \
+     -v "$(pwd)/database/schema.sql:/docker-entrypoint-initdb.d/schema.sql:ro" \
+     mysql:8.0
+   ```
+
+3. **Build the application image and run `securecheck-app` on the same network:**
+   ```bash
+   docker build -t securecheck-app .
+   docker run -d --name securecheck-app --network securecheck-net \
+     -p 5000:5000 \
+     -e DB_HOST=securecheck-db \
+     -e DB_PORT=3306 \
+     -e DB_NAME=securecheck \
+     -e DB_USER=securecheck_user \
+     -e DB_PASSWORD='YOUR_STRONG_PASSWORD' \
+     securecheck-app
+   ```
+
+4. **Verify health and volume persistence across restarts:**
+   ```bash
+   curl http://localhost:5000/api/health
+   curl -X POST http://localhost:5000/api/checks -H "Content-Type: application/json" -d '{"category":"strong"}'
+   docker restart securecheck-db securecheck-app
+   sleep 5
+   curl http://localhost:5000/api/stats
+   ```
+   Then open **`http://<HOST_IP>:5000`** in your browser.
+
+---
+
+## 8. REST API Endpoints
 
 | Method | Endpoint | Description |
 | :--- | :--- | :--- |
@@ -116,7 +261,7 @@ Then open **`http://127.0.0.1:5000`** in your browser.
 
 ---
 
-## 7. Running Automated Tests
+## 9. Running Automated Tests
 
 ```powershell
 python -m pytest backend\tests\test_api.py -v
