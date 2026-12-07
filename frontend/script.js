@@ -297,7 +297,12 @@
         strengthFill.className = `meter-fill meter-${result.category}`;
         strengthProgressbar.setAttribute("aria-valuenow", String(result.score));
         strengthSummary.textContent = summaryMap[result.category];
-        payloadPreview.textContent = JSON.stringify({ category: result.category });
+
+         if (payloadPreview) {
+            payloadPreview.textContent = JSON.stringify({
+                category: result.category
+            });
+        }
 
         checklistItems.forEach((item) => {
             const ruleKey = item.getAttribute("data-rule");
