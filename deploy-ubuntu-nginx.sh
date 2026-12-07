@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Automates deploying SecureCheck (Flask + MySQL in Docker) behind Nginx on Ubuntu.
-# Idempotent: safe to re-run to rebuild/redeploy the app while preserving DB volume data.
+# Automates deploying SecureCheck directly on an Ubuntu VM (no Docker):
+#   Native MySQL Server + Python venv (Gunicorn/Flask) systemd service + Nginx reverse proxy.
+# Idempotent: safe to re-run after pulling code updates.
 
 set -euo pipefail
 
@@ -10,20 +11,20 @@ PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SERVER_NAME="${SERVER_NAME:-_}"
 APP_PORT="${APP_PORT:-5000}"
 
-NETWORK_NAME="${NETWORK_NAME:-securecheck-net}"
-VOLUME_NAME="${VOLUME_NAME:-securecheck-db-data}"
-DB_CONTAINER="${DB_CONTAINER:-securecheck-db}"
-APP_CONTAINER="${APP_CONTAINER:-securecheck-app}"
-APP_IMAGE="${APP_IMAGE:-securecheck-app}"
-
 DB_NAME="${DB_NAME:-securecheck}"
 DB_USER="${DB_USER:-securecheck_user}"
 DB_PASSWORD="${DB_PASSWORD:-change_me_to_a_strong_password}"
-MYSQL_ROOT_PASSWORD="${MYSQL_ROOT_PASSWORD:-root_secret}"
+MYSQL_ROOT_PASSWORD="${MYSQL_ROOT_PASSWORD:-}"
 
-NGINX_SITE_NAME="securecheck"
-NGINX_AVAIL="/etc/nginx/sites-available/${NGINX_SITE_NAME}"
-NGINX_ENABLED="/etc/nginx/sites-enabled/${NGINX_SITE_NAME}"
+SERVICE_NAME="securecheck"
+SERVICE_USER="${SERVICE_USER:-$(stat -c '%U' "$PROJECT_DIR")}"
+SERVICE_GROUP="${SERVICE_GROUP:-$(stat -c '%G' "$PROJECT_DIR")}"
+VENV_DIR="${PROJECT_DIR}/.venv"
+ENV_FILE="${PROJECT_DIR}/.env"
+
+NGINX_AVAIL="/etc/nginx/sites-available/${SERVICE_NAME}"
+NGINX_ENABLED="/etc/nginx/sites-enabled/${SERVICE_NAME}"
+SYSTEMD_UNIT="/etc/systemd/system/${SERVICE_NAME}.service"
 
 if [ "$(id -u)" -ne 0 ]; then
     SUDO="sudo"
@@ -32,152 +33,129 @@ else
 fi
 
 log() {
-    printf '[deploy] %s\n' "$*"
+    printf '[vm-deploy] %s\n' "$*"
 }
 
 fail() {
-    printf '[deploy] ERROR: %s\n' "$*" >&2
+    printf '[vm-deploy] ERROR: %s\n' "$*" >&2
     exit 1
 }
 
-ensure_dependencies() {
-    local need_update=0
-    local pkgs=()
+install_packages() {
+    local pkgs=(python3 python3-venv python3-pip mysql-server nginx curl)
+    log "Updating apt and installing required packages: ${pkgs[*]}"
+    $SUDO apt-get update -y
+    DEBIAN_FRONTEND=noninteractive $SUDO apt-get install -y "${pkgs[@]}"
 
-    if ! command -v curl >/dev/null 2>&1; then
-        pkgs+=(curl)
-        need_update=1
-    fi
-
-    if ! command -v nginx >/dev/null 2>&1; then
-        pkgs+=(nginx)
-        need_update=1
-    fi
-
-    if ! command -v docker >/dev/null 2>&1; then
-        pkgs+=(docker.io)
-        need_update=1
-    fi
-
-    if [ "$need_update" -eq 1 ]; then
-        log "Installing missing packages: ${pkgs[*]}"
-        $SUDO apt-get update -y
-        DEBIAN_FRONTEND=noninteractive $SUDO apt-get install -y "${pkgs[@]}"
-    fi
-
-    $SUDO systemctl enable --now docker
+    $SUDO systemctl enable --now mysql
     $SUDO systemctl enable --now nginx
+}
 
-    if docker info >/dev/null 2>&1; then
-        DOCKER="docker"
-    elif $SUDO docker info >/dev/null 2>&1; then
-        DOCKER="$SUDO docker"
+run_mysql_root() {
+    if [ -n "$MYSQL_ROOT_PASSWORD" ]; then
+        MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -u root "$@"
     else
-        fail "Docker daemon is not reachable."
+        $SUDO mysql -u root "$@"
     fi
 }
 
-ensure_network_and_volume() {
-    if ! $DOCKER network inspect "$NETWORK_NAME" >/dev/null 2>&1; then
-        log "Creating Docker network: $NETWORK_NAME"
-        $DOCKER network create "$NETWORK_NAME" >/dev/null
-    else
-        log "Docker network already exists: $NETWORK_NAME"
-    fi
-
-    if ! $DOCKER volume inspect "$VOLUME_NAME" >/dev/null 2>&1; then
-        log "Creating Docker volume: $VOLUME_NAME"
-        $DOCKER volume create "$VOLUME_NAME" >/dev/null
-    else
-        log "Docker volume already exists: $VOLUME_NAME"
-    fi
-}
-
-ensure_database() {
+setup_mysql() {
     if [ ! -f "$PROJECT_DIR/database/schema.sql" ]; then
         fail "Missing $PROJECT_DIR/database/schema.sql"
     fi
 
-    if $DOCKER ps -a --format '{{.Names}}' | grep -qx "$DB_CONTAINER"; then
-        log "Existing DB container found ($DB_CONTAINER); starting it if stopped..."
-        $DOCKER start "$DB_CONTAINER" >/dev/null
-        # Ensure it is attached to the shared network
-        if ! $DOCKER network inspect "$NETWORK_NAME" --format '{{range .Containers}}{{.Name}} {{end}}' | grep -qw "$DB_CONTAINER"; then
-            $DOCKER network connect "$NETWORK_NAME" "$DB_CONTAINER"
-        fi
-    else
-        log "Starting new MySQL container: $DB_CONTAINER"
-        $DOCKER run -d \
-            --name "$DB_CONTAINER" \
-            --restart unless-stopped \
-            --network "$NETWORK_NAME" \
-            -e MYSQL_ROOT_PASSWORD="$MYSQL_ROOT_PASSWORD" \
-            -e MYSQL_DATABASE="$DB_NAME" \
-            -e MYSQL_USER="$DB_USER" \
-            -e MYSQL_PASSWORD="$DB_PASSWORD" \
-            -v "${VOLUME_NAME}:/var/lib/mysql" \
-            -v "${PROJECT_DIR}/database/schema.sql:/docker-entrypoint-initdb.d/schema.sql:ro" \
-            mysql:8.0 >/dev/null
-    fi
+    log "Applying database schema from database/schema.sql..."
+    run_mysql_root < "$PROJECT_DIR/database/schema.sql"
 
-    log "Waiting for MySQL ($DB_CONTAINER) to accept connections..."
-    local attempt=0
-    local max_attempts=30
-    while [ "$attempt" -lt "$max_attempts" ]; do
-        if $DOCKER exec -e MYSQL_PWD="$DB_PASSWORD" "$DB_CONTAINER" mysqladmin ping -h 127.0.0.1 -u "$DB_USER" --silent >/dev/null 2>&1; then
-            log "MySQL is ready."
-            return 0
-        fi
-        attempt=$((attempt + 1))
-        sleep 2
-    done
-
-    fail "MySQL did not become ready in time. Check: $DOCKER logs $DB_CONTAINER"
+    log "Configuring MySQL user '${DB_USER}' and privileges on '${DB_NAME}'..."
+    local escaped_pw="${DB_PASSWORD//\'/\'\'}"
+    run_mysql_root <<SQL
+CREATE DATABASE IF NOT EXISTS \`${DB_NAME}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+CREATE USER IF NOT EXISTS '${DB_USER}'@'localhost' IDENTIFIED BY '${escaped_pw}';
+CREATE USER IF NOT EXISTS '${DB_USER}'@'127.0.0.1' IDENTIFIED BY '${escaped_pw}';
+ALTER USER '${DB_USER}'@'localhost' IDENTIFIED BY '${escaped_pw}';
+ALTER USER '${DB_USER}'@'127.0.0.1' IDENTIFIED BY '${escaped_pw}';
+GRANT ALL PRIVILEGES ON \`${DB_NAME}\`.* TO '${DB_USER}'@'localhost';
+GRANT ALL PRIVILEGES ON \`${DB_NAME}\`.* TO '${DB_USER}'@'127.0.0.1';
+FLUSH PRIVILEGES;
+SQL
 }
 
-deploy_app_container() {
-    if [ ! -f "$PROJECT_DIR/Dockerfile" ]; then
-        fail "Missing $PROJECT_DIR/Dockerfile"
+setup_python_app() {
+    if [ ! -f "$PROJECT_DIR/backend/requirements.txt" ]; then
+        fail "Missing $PROJECT_DIR/backend/requirements.txt"
     fi
 
-    log "Building Docker image: $APP_IMAGE"
-    $DOCKER build -t "$APP_IMAGE" "$PROJECT_DIR"
-
-    if $DOCKER ps -a --format '{{.Names}}' | grep -qx "$APP_CONTAINER"; then
-        log "Replacing existing app container: $APP_CONTAINER"
-        $DOCKER rm -f "$APP_CONTAINER" >/dev/null
+    log "Creating/updating Python virtual environment in ${VENV_DIR}..."
+    if [ ! -d "$VENV_DIR" ]; then
+        python3 -m venv "$VENV_DIR"
     fi
 
-    log "Starting app container ($APP_CONTAINER) bound to 127.0.0.1:${APP_PORT}"
-    $DOCKER run -d \
-        --name "$APP_CONTAINER" \
-        --restart unless-stopped \
-        --network "$NETWORK_NAME" \
-        -p "127.0.0.1:${APP_PORT}:5000" \
-        -e DB_HOST="$DB_CONTAINER" \
-        -e DB_PORT=3306 \
-        -e DB_NAME="$DB_NAME" \
-        -e DB_USER="$DB_USER" \
-        -e DB_PASSWORD="$DB_PASSWORD" \
-        "$APP_IMAGE" >/dev/null
+    "${VENV_DIR}/bin/pip" install --upgrade pip
+    "${VENV_DIR}/bin/pip" install -r "$PROJECT_DIR/backend/requirements.txt" gunicorn
 
-    log "Waiting for Flask backend health endpoint..."
+    log "Writing environment file: ${ENV_FILE}"
+    cat > "$ENV_FILE" <<EOF
+FLASK_ENV=production
+FLASK_DEBUG=false
+APP_HOST=127.0.0.1
+APP_PORT=${APP_PORT}
+
+DB_HOST=127.0.0.1
+DB_PORT=3306
+DB_NAME=${DB_NAME}
+DB_USER=${DB_USER}
+DB_PASSWORD=${DB_PASSWORD}
+EOF
+    chmod 600 "$ENV_FILE"
+    if [ "$(id -u)" -eq 0 ]; then
+        chown -R "${SERVICE_USER}:${SERVICE_GROUP}" "$VENV_DIR" "$ENV_FILE"
+    fi
+}
+
+setup_systemd_service() {
+    log "Creating systemd service: ${SYSTEMD_UNIT} (running as ${SERVICE_USER}:${SERVICE_GROUP})"
+    $SUDO tee "$SYSTEMD_UNIT" >/dev/null <<EOF
+[Unit]
+Description=SecureCheck Flask Application (Gunicorn)
+After=network.target mysql.service
+Requires=mysql.service
+
+[Service]
+Type=simple
+User=${SERVICE_USER}
+Group=${SERVICE_GROUP}
+WorkingDirectory=${PROJECT_DIR}/backend
+EnvironmentFile=${ENV_FILE}
+ExecStart=${VENV_DIR}/bin/gunicorn --workers 2 --bind 127.0.0.1:${APP_PORT} --preload app:app
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+    $SUDO systemctl daemon-reload
+    $SUDO systemctl enable "$SERVICE_NAME"
+    $SUDO systemctl restart "$SERVICE_NAME"
+
+    log "Waiting for Gunicorn/Flask backend on 127.0.0.1:${APP_PORT}..."
     local attempt=0
     local max_attempts=20
     while [ "$attempt" -lt "$max_attempts" ]; do
         if curl -fsS "http://127.0.0.1:${APP_PORT}/api/health" >/dev/null 2>&1; then
-            log "Flask backend is healthy and connected to MySQL."
+            log "Backend is healthy and connected to local MySQL."
             return 0
         fi
         attempt=$((attempt + 1))
         sleep 2
     done
 
-    fail "App health check failed. Inspect logs with: $DOCKER logs $APP_CONTAINER"
+    fail "Backend failed health check. Inspect logs with: $SUDO journalctl -u ${SERVICE_NAME} -n 50 --no-pager"
 }
 
 configure_nginx() {
-    log "Writing Nginx site configuration: $NGINX_AVAIL"
+    log "Writing Nginx reverse proxy config: ${NGINX_AVAIL}"
     $SUDO tee "$NGINX_AVAIL" >/dev/null <<EOF
 server {
     listen 80;
@@ -200,7 +178,6 @@ EOF
 
     $SUDO ln -sfn "$NGINX_AVAIL" "$NGINX_ENABLED"
 
-    # Avoid default site conflict when catching all hostnames on port 80
     if [ "$SERVER_NAME" = "_" ] && [ -e /etc/nginx/sites-enabled/default ]; then
         log "Removing default Nginx site symlink to avoid port 80 conflict"
         $SUDO rm -f /etc/nginx/sites-enabled/default
@@ -217,23 +194,23 @@ EOF
 }
 
 verify_deployment() {
-    log "Verifying end-to-end response through Nginx (http://127.0.0.1/api/health)..."
+    log "Verifying end-to-end health through Nginx (http://127.0.0.1/api/health)..."
     local health_response
     health_response="$(curl -fsS http://127.0.0.1/api/health)"
-    log "Nginx health response: $health_response"
+    log "Nginx health response: ${health_response}"
 
-    if [ "$DB_PASSWORD" = "change_me_to_a_strong_password" ] || [ "$MYSQL_ROOT_PASSWORD" = "root_secret" ]; then
-        log "WARNING: Default database passwords are in use. Set DB_PASSWORD and MYSQL_ROOT_PASSWORD for production."
+    if [ "$DB_PASSWORD" = "change_me_to_a_strong_password" ]; then
+        log "WARNING: Default DB_PASSWORD is in use. Re-run with DB_PASSWORD='...' for production."
     fi
 
-    log "Deployment complete! Open http://<VM-IP>/ in your browser."
+    log "Native VM deployment complete! Access the app at http://<VM-IP>/"
 }
 
 main() {
-    ensure_dependencies
-    ensure_network_and_volume
-    ensure_database
-    deploy_app_container
+    install_packages
+    setup_mysql
+    setup_python_app
+    setup_systemd_service
     configure_nginx
     verify_deployment
 }
