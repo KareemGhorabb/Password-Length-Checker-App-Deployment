@@ -9,7 +9,7 @@ PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 # --- Configuration (override via environment variables if desired) ---
 SERVER_NAME="${SERVER_NAME:-_}"
-APP_PORT="${APP_PORT:-5000}"
+APP_PORT="${APP_PORT:-5001}"
 
 DB_NAME="${DB_NAME:-securecheck}"
 DB_USER="${DB_USER:-securecheck_user}"
@@ -154,8 +154,7 @@ setup_python_app() {
 FLASK_ENV=production
 FLASK_DEBUG=false
 APP_HOST=127.0.0.1
-APP_PORT=${APP_PORT}
-
+APP_PORT=5001
 DB_HOST=127.0.0.1
 DB_PORT=3306
 DB_NAME=${DB_NAME}
