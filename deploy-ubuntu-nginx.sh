@@ -81,14 +81,69 @@ FLUSH PRIVILEGES;
 SQL
 }
 
+find_python_310_plus() {
+    local candidate
+    for candidate in python3.12 python3.11 python3.10 python3; do
+        if command -v "$candidate" >/dev/null 2>&1; then
+            if "$candidate" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' 2>/dev/null; then
+                command -v "$candidate"
+                return 0
+            fi
+        fi
+    done
+
+    if [ -x /usr/local/bin/uv ]; then
+        local uv_py
+        if uv_py="$(UV_PYTHON_INSTALL_DIR=/opt/python-uv /usr/local/bin/uv python find 3.12 2>/dev/null)"; then
+            echo "$uv_py"
+            return 0
+        fi
+    fi
+
+    return 1
+}
+
+ensure_python_312() {
+    if PYTHON_BIN="$(find_python_310_plus)"; then
+        log "Using Python >= 3.10: ${PYTHON_BIN} ($("$PYTHON_BIN" --version))"
+        return 0
+    fi
+
+    log "System Python is older than 3.10 (required by Flask==3.1.0 and type hints). Installing Python 3.12 via uv..."
+    if [ ! -x /usr/local/bin/uv ]; then
+        curl -LsSf https://astral.sh/uv/install.sh | $SUDO env UV_UNMANAGED_INSTALL=/usr/local/bin sh
+    fi
+
+    $SUDO mkdir -p /opt/python-uv
+    $SUDO env UV_PYTHON_INSTALL_DIR=/opt/python-uv /usr/local/bin/uv python install 3.12
+    $SUDO chmod -R a+rX /opt/python-uv
+
+    PYTHON_BIN="$(UV_PYTHON_INSTALL_DIR=/opt/python-uv /usr/local/bin/uv python find 3.12)"
+    log "Installed Python: ${PYTHON_BIN} ($("$PYTHON_BIN" --version))"
+}
+
 setup_python_app() {
     if [ ! -f "$PROJECT_DIR/backend/requirements.txt" ]; then
         fail "Missing $PROJECT_DIR/backend/requirements.txt"
     fi
 
+    ensure_python_312
+
+    # Recreate .venv if an older Python (< 3.10) venv already exists
+    if [ -x "${VENV_DIR}/bin/python" ]; then
+        if ! "${VENV_DIR}/bin/python" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' 2>/dev/null; then
+            log "Removing existing Python < 3.10 virtual environment at ${VENV_DIR}..."
+            rm -rf "$VENV_DIR"
+        fi
+    fi
+
     log "Creating/updating Python virtual environment in ${VENV_DIR}..."
     if [ ! -d "$VENV_DIR" ]; then
-        python3 -m venv "$VENV_DIR"
+        if [ -x /usr/local/bin/uv ] && [[ "$PYTHON_BIN" == /opt/python-uv/* ]]; then
+            UV_PYTHON_INSTALL_DIR=/opt/python-uv /usr/local/bin/uv venv --seed --python "$PYTHON_BIN" "$VENV_DIR"
+        else
+            "$PYTHON_BIN" -m venv "$VENV_DIR"
+        fi
     fi
 
     "${VENV_DIR}/bin/pip" install --upgrade pip
