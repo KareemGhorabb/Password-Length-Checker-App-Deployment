@@ -96,13 +96,54 @@ pkill -f "backend/app.py"
 
 ---
 
-## 7. Verify & Access
+## 7. (Recommended) Configure Nginx as a Reverse Proxy
+
+Instead of exposing Flask directly on port `5000`, you can put **Nginx** in front of it on port `80`:
+
+1. Install Nginx:
+```bash
+sudo apt install -y nginx
+```
+
+2. Create an Nginx site config `/etc/nginx/sites-available/securecheck`:
+```nginx
+server {
+    listen 80;
+    server_name _;
+
+    location / {
+        proxy_pass http://127.0.0.1:5000;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+}
+```
+
+3. Enable the site and reload Nginx:
+```bash
+sudo ln -sf /etc/nginx/sites-available/securecheck /etc/nginx/sites-enabled/securecheck
+sudo rm -f /etc/nginx/sites-enabled/default
+sudo nginx -t
+sudo systemctl restart nginx
+```
+
+*(When using Nginx, you can keep `APP_HOST=127.0.0.1` in `.env` so Flask only listens locally.)*
+
+---
+
+## 8. Verify & Access
 
 Check that the backend and database are healthy:
 ```bash
+# With Nginx
+curl http://127.0.0.1/api/health
+
+# Without Nginx
 curl http://127.0.0.1:5000/api/health
 ```
 
 Open the app in your browser:
-- Locally on Ubuntu: `http://127.0.0.1:5000`
-- From another machine on the same network: `http://<UBUNTU_IP>:5000`
+- With Nginx: `http://<UBUNTU_IP>` (port `80`)
+- Without Nginx: `http://<UBUNTU_IP>:5000`
