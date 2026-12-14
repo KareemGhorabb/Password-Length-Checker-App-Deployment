@@ -27,9 +27,11 @@ project/
 │   ├── analytics.html      # Strength Analysis & Statistics Dashboard page
 │   ├── style.css           # Responsive styling
 │   └── script.js           # Client-side password evaluator & Canvas chart
+├── .dockerignore           # Excludes .venv, .git, and docs from Docker build context
 ├── .env.example            # Template environment file
 ├── .gitignore
 ├── Dockerfile              # Container image definition for Flask + frontend
+├── k8s/                    # Kubernetes manifests (Deployment, Service, MySQL, PVC, ConfigMap, Secret)
 ├── deploy-ubuntu-nginx.sh  # Automated Ubuntu VM + Gunicorn + MySQL + Nginx setup
 ├── deploy-docker.sh        # Automated two-container Docker deployment script
 ├── UBUNTU_SETUP.md         # Step-by-step manual Ubuntu + Nginx setup guide
@@ -249,7 +251,57 @@ DB_PASSWORD='YOUR_STRONG_PASSWORD' MYSQL_ROOT_PASSWORD='YOUR_ROOT_PASSWORD' ./de
 
 ---
 
-## 8. REST API Endpoints
+## 8. Running on Kubernetes with Minikube (Ubuntu)
+
+The [`k8s/`](k8s/) directory contains the Kubernetes YAML manifests to deploy **SecureCheck** (2 Flask replicas behind a `NodePort` Service + persistent MySQL 8.0) on a local Minikube cluster.
+
+1. **Start a local cluster with Minikube (Docker driver on Ubuntu):**
+   ```bash
+   minikube start --driver=docker
+   minikube status
+   kubectl get nodes
+   ```
+
+2. **Build the application image directly into Minikube:**
+   ```bash
+   minikube image build -t securecheck-app:latest .
+   ```
+   *(Uses [`.dockerignore`](.dockerignore) to keep `.venv` and repository docs out of the build context.)*
+
+3. **Deploy MySQL and the 2-replica SecureCheck Deployment + Service:**
+   ```bash
+   kubectl apply -f k8s/
+   kubectl rollout status deployment/securecheck-db
+   kubectl rollout status deployment/securecheck-app
+   kubectl get deployments,pods,svc
+   ```
+
+4. **Expose and test the Service:**
+   ```bash
+   minikube service securecheck-service --url
+   curl "$(minikube service securecheck-service --url)/api/health"
+   ```
+   *(Or open `http://$(minikube ip):30080` directly in a browser on Ubuntu.)*
+
+5. **Show self-healing (delete a Pod and observe replacement):**
+   ```bash
+   kubectl get pods -l app=securecheck-app
+   kubectl delete pod <pod-name>
+   kubectl get pods -l app=securecheck-app -w
+   ```
+   The `securecheck-app` ReplicaSet immediately schedules a new Pod to restore `2/2` Ready replicas.
+
+6. **Show scaling (increase replicas from 2 to 4 with one command):**
+   ```bash
+   kubectl scale deployment/securecheck-app --replicas=4
+   kubectl get deployment securecheck-app
+   kubectl get pods -l app=securecheck-app
+   kubectl get endpoints securecheck-service
+   ```
+
+---
+
+## 9. REST API Endpoints
 
 | Method | Endpoint | Description |
 | :--- | :--- | :--- |
@@ -261,7 +313,7 @@ DB_PASSWORD='YOUR_STRONG_PASSWORD' MYSQL_ROOT_PASSWORD='YOUR_ROOT_PASSWORD' ./de
 
 ---
 
-## 9. Running Automated Tests
+## 10. Running Automated Tests
 
 ```powershell
 python -m pytest backend\tests\test_api.py -v

@@ -1,0 +1,14 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: securecheck-db
+  labels:
+    app: securecheck-db
+spec:
+  type: ClusterIP
+  selector:
+    app: securecheck-db
+  ports:
+    - name: mysql
+      port: 3306
+      targetPort: 3306
