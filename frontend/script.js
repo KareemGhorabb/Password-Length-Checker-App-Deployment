@@ -1,9 +1,10 @@
 /**
  * SecureCheck Frontend Application
  *
- * Privacy-first design:
- *  - All password evaluation happens strictly inside the browser.
- *  - Passwords are NEVER sent to the backend API.
+ * Security design:
+ *  - Password strength evaluation runs live inside the browser.
+ *  - On submit, the password and category are sent to the backend where the
+ *    password is cryptographically hashed before storage (plaintext is never stored).
  *  - Passwords are NEVER saved to localStorage or sessionStorage.
  *  - Passwords are NEVER printed to console logs.
  */
@@ -266,8 +267,10 @@
             strengthFill.className = "meter-fill";
             strengthProgressbar.setAttribute("aria-valuenow", "0");
             strengthSummary.innerHTML =
-                "Type a password to see live requirements feedback, then click <strong>Check Password</strong> to record the anonymous strength category.";
-            payloadPreview.textContent = '{"category": "..."}';
+                "Type a password to see live requirements feedback, then click <strong>Check Password</strong> to record the strength category and hashed password.";
+            if (payloadPreview) {
+                payloadPreview.textContent = '{"category": "..."}';
+            }
 
             checklistItems.forEach((item) => {
                 item.classList.remove("passed", "failed");
@@ -354,9 +357,9 @@
     }
 
     /**
-     * Send ONLY the anonymous strength category to POST /api/checks.
+     * Send the strength category and password to POST /api/checks (hashed server-side).
      */
-    async function submitCheckCategory(category) {
+    async function submitCheckCategory(category, password) {
         checkBtn.disabled = true;
         checkBtn.textContent = "Saving...";
 
@@ -366,7 +369,7 @@
                 headers: {
                     "Content-Type": "application/json"
                 },
-                body: JSON.stringify({ category })
+                body: JSON.stringify({ category, password })
             });
 
             const data = await response.json();
@@ -375,7 +378,7 @@
             }
 
             showFeedback(
-                `Recorded "${data.category}" check for ${data.stat_date} (password never sent).`,
+                `Recorded "${data.category}" check for ${data.stat_date} (password hashed in database).`,
                 false
             );
             if (hasDashboardUI) {
@@ -597,7 +600,7 @@
                 return;
             }
             renderAnalysis(result);
-            await submitCheckCategory(result.category);
+            await submitCheckCategory(result.category, passwordInput.value);
         });
     }
 
