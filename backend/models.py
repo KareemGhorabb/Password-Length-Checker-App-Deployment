@@ -1,12 +1,12 @@
 """SQLAlchemy ORM models for SecureCheck.
 
-Only aggregated daily strength statistics are stored.
-Individual passwords, hashes, and user identifiers are never stored.
+Stores aggregated daily strength statistics and salted cryptographic hashes
+of checked passwords (plaintext passwords are never stored).
 """
 
 from datetime import date, datetime
 
-from sqlalchemy import Date, Integer, TIMESTAMP, func, text
+from sqlalchemy import BigInteger, Date, Integer, String, TIMESTAMP, func, text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -49,3 +49,23 @@ class DailyStrengthStat(Base):
             "total_checks": weak + medium + strong,
             "updated_at": self.updated_at.isoformat() if self.updated_at else None,
         }
+
+
+class CheckedPassword(Base):
+    """Checked password record storing only a salted cryptographic hash."""
+
+    __tablename__ = "checked_passwords"
+
+    id: Mapped[int] = mapped_column(
+        BigInteger().with_variant(Integer, "sqlite"),
+        primary_key=True,
+        autoincrement=True,
+    )
+    password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
+    category: Mapped[str] = mapped_column(String(16), nullable=False, index=True)
+    checked_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP,
+        nullable=False,
+        server_default=func.current_timestamp(),
+        index=True,
+    )

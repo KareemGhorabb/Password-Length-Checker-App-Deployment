@@ -1,4 +1,4 @@
-"""Route handler for recording anonymous password strength check categories."""
+"""Route handler for recording password strength checks and hashed passwords."""
 
 import logging
 
@@ -12,27 +12,28 @@ logger = logging.getLogger(__name__)
 checks_bp = Blueprint("checks", __name__, url_prefix="/api")
 
 ALLOWED_CATEGORIES = frozenset({"weak", "medium", "strong"})
+ALLOWED_FIELDS = frozenset({"category", "password"})
 
 
 @checks_bp.route("/checks", methods=["POST"])
 def create_check():
-    """Record a single password strength category without ever receiving a password.
+    """Record a strength category and hash the checked password before DB storage.
 
     Expected JSON body:
-        {"category": "weak" | "medium" | "strong"}
+        {"category": "weak" | "medium" | "strong", "password": "<optional string>"}
     """
     payload = request.get_json(silent=True)
 
     if not isinstance(payload, dict):
         return jsonify({"error": "Request body must be a valid JSON object."}), 400
 
-    # Privacy guard: reject unexpected keys so passwords can never be accepted.
-    if set(payload.keys()) != {"category"}:
+    keys = set(payload.keys())
+    if "category" not in keys or not keys.issubset(ALLOWED_FIELDS):
         return (
             jsonify(
                 {
                     "error": (
-                        "Invalid request payload. Only the 'category' field is permitted."
+                        "Invalid request payload. Only 'category' and optional 'password' fields are permitted."
                     )
                 }
             ),
@@ -56,8 +57,14 @@ def create_check():
             400,
         )
 
+    raw_password = None
+    if "password" in payload:
+        raw_password = payload.get("password")
+        if not isinstance(raw_password, str) or not raw_password:
+            return jsonify({"error": "'password' must be a non-empty string."}), 400
+
     try:
-        stat_date = record_category_check(category)
+        stat_date = record_category_check(category, password=raw_password)
     except SQLAlchemyError as exc:
         logger.error("Failed to record check in database: %s", type(exc).__name__)
         return jsonify({"error": "Database error while recording check."}), 500
@@ -71,6 +78,7 @@ def create_check():
                 "message": "Check recorded successfully.",
                 "category": category,
                 "stat_date": stat_date.isoformat(),
+                "password_stored": raw_password is not None,
             }
         ),
         201,

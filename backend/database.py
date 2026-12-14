@@ -9,9 +9,10 @@ from sqlalchemy.dialects.mysql import insert as mysql_insert
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
+from werkzeug.security import generate_password_hash
 
 from config import Config
-from models import Base, DailyStrengthStat
+from models import Base, CheckedPassword, DailyStrengthStat
 
 logger = logging.getLogger(__name__)
 
@@ -69,6 +70,21 @@ def init_db(retries: int = 5, delay_seconds: int = 2) -> bool:
                             """
                         )
                     )
+                    conn.execute(
+                        text(
+                            """
+                            CREATE TABLE IF NOT EXISTS checked_passwords (
+                                id BIGINT NOT NULL AUTO_INCREMENT,
+                                password_hash VARCHAR(255) NOT NULL,
+                                category VARCHAR(16) NOT NULL,
+                                checked_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                                PRIMARY KEY (id),
+                                INDEX idx_checked_passwords_category (category),
+                                INDEX idx_checked_passwords_checked_at (checked_at)
+                            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+                            """
+                        )
+                    )
             else:
                 Base.metadata.create_all(bind=engine)
             logger.info("Database schema verified successfully.")
@@ -101,13 +117,26 @@ def get_today_utc() -> date:
     return datetime.now(timezone.utc).date()
 
 
-def record_category_check(category: str, target_date: date | None = None) -> date:
-    """Atomically increment the daily counter for a validated strength category.
+def hash_password(password: str) -> str:
+    """Create a salted cryptographic hash of a password for database storage."""
+    if not isinstance(password, str) or not password:
+        raise ValueError("Password must be a non-empty string.")
+    return generate_password_hash(password)
+
+
+def record_category_check(
+    category: str,
+    password: str | None = None,
+    target_date: date | None = None,
+) -> date:
+    """Atomically increment the daily counter and optionally store the hashed password.
 
     Uses MySQL's INSERT ... ON DUPLICATE KEY UPDATE so concurrent requests
-    never lose updates or create race conditions.
+    never lose updates or create race conditions. Plaintext passwords are
+    hashed via Werkzeug before persistence and never stored.
     """
     stat_date = target_date or get_today_utc()
+    password_hash = hash_password(password) if password is not None else None
     increments = {
         "weak": 1 if category == "weak" else 0,
         "medium": 1 if category == "medium" else 0,
@@ -153,6 +182,13 @@ def record_category_check(category: str, target_date: date | None = None) -> dat
                     "medium_inc": increments["medium"],
                     "strong_inc": increments["strong"],
                 },
+            )
+        if password_hash is not None:
+            session.add(
+                CheckedPassword(
+                    password_hash=password_hash,
+                    category=category,
+                )
             )
         session.commit()
 

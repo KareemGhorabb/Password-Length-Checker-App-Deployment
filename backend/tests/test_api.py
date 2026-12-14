@@ -7,6 +7,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
+from sqlalchemy import select
+from werkzeug.security import check_password_hash
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 PROJECT_ROOT = BACKEND_DIR.parent
@@ -76,18 +78,22 @@ def test_frontend_static_serving(client):
     assert b"evaluatePassword" in js_res.data
 
 
-def test_checks_validation_and_privacy_guard(client):
+def test_checks_validation(client):
     # Invalid JSON body
     res = client.post("/api/checks", data="not-json", content_type="application/json")
     assert res.status_code == 400
 
-    # Extra field (e.g. password accidentally included) must be rejected
+    # Extra unexpected fields must be rejected
     res = client.post(
         "/api/checks",
-        json={"category": "weak", "password": "MySecretPassword123"},
+        json={"category": "weak", "password": "MySecretPassword123", "extra": "nope"},
     )
     assert res.status_code == 400
-    assert "Only the 'category' field is permitted" in res.get_json()["error"]
+    assert "Only 'category' and optional 'password' fields are permitted" in res.get_json()["error"]
+
+    # Empty or non-string password must be rejected
+    assert client.post("/api/checks", json={"category": "weak", "password": ""}).status_code == 400
+    assert client.post("/api/checks", json={"category": "weak", "password": 123}).status_code == 400
 
     # Invalid category
     res = client.post("/api/checks", json={"category": "ultra-strong"})
@@ -96,6 +102,41 @@ def test_checks_validation_and_privacy_guard(client):
     # Non-string category
     res = client.post("/api/checks", json={"category": 123})
     assert res.status_code == 400
+
+
+def test_hashed_password_stored_in_database(client):
+    import database
+    from models import CheckedPassword
+
+    plaintext = "MySecretPassword123!"
+    res1 = client.post("/api/checks", json={"category": "strong", "password": plaintext})
+    assert res1.status_code == 201
+    assert res1.get_json()["password_stored"] is True
+
+    res2 = client.post("/api/checks", json={"category": "strong", "password": plaintext})
+    assert res2.status_code == 201
+
+    # Category-only submission still increments stats without inserting a password hash
+    res3 = client.post("/api/checks", json={"category": "weak"})
+    assert res3.status_code == 201
+    assert res3.get_json()["password_stored"] is False
+
+    with database.get_session() as session:
+        rows = (
+            session.execute(select(CheckedPassword).order_by(CheckedPassword.id.asc()))
+            .scalars()
+            .all()
+        )
+
+    assert len(rows) == 2
+    for row in rows:
+        assert row.category == "strong"
+        assert row.password_hash != plaintext
+        assert plaintext not in row.password_hash
+        assert check_password_hash(row.password_hash, plaintext) is True
+
+    # Each stored hash uses a unique random salt
+    assert rows[0].password_hash != rows[1].password_hash
 
 
 def test_record_checks_and_aggregate_stats(client):
