@@ -203,7 +203,10 @@ minikube stop
 ## 6. Stage 4 Hybrid Mode (`k8s/hybrid/`) — Kubernetes + Containers + VM
 
 In **Kubernetes-only mode** (`k8s/`), both Flask and MySQL run inside Minikube.
-In **Hybrid mode** (`k8s/hybrid/`), **only the Flask Pods run on Kubernetes** (`securecheck-app`, 2–4 replicas) and they connect over the network to the **native MySQL database on the Ubuntu VM** (`<VM_IP>:3306`).
+In **Hybrid mode** (`k8s/hybrid/`), **all three technologies from Stages 1–3 work together**:
+- **Virtual Machine (Stage 1):** Runs the native `mysql.service` database (`<VM_IP>:3306`) on durable VM disk (`/var/lib/mysql`).
+- **Docker / Containers (Stage 2):** Packages the Flask + frontend code into the **`securecheck-app:latest` container image** (and Minikube runs on `--driver=docker`). Every Kubernetes Pod is running that Docker image inside its container. *(You don't route traffic to Stage 2's standalone `docker run` container on `:5000`; Docker's role here is the container image inside the Pods.)*
+- **Kubernetes (Stage 3):** Schedules, heals, load-balances, and scales (`2` -> `4` replicas) those `securecheck-app:latest` container Pods while pointing `DB_HOST` at the VM's IP (`192.168.56.130:3306`).
 
 ### Why Use Two Separate Folders (`k8s/` vs. `k8s/hybrid/`)?
 `kubectl apply -f k8s/` is **non-recursive**, so it ignores `k8s/hybrid/`. That lets you test each mode cleanly without mixing them:

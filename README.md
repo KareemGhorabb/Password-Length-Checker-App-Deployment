@@ -366,10 +366,10 @@ Browser / curl
                └─────────────────────────────┘
 ```
 
-**Why each component is placed where it is:**
-- **Database on the Virtual Machine (Stage 1):** Stateful databases need durable disk storage and stable lifecycle isolation; keeping MySQL on the VM ensures data stays intact even if all Kubernetes Pods are deleted, restarted, or scaled.
-- **Application packaged as a Container Image (Stage 2):** `Dockerfile` bundles Python 3.12, Flask, and the frontend into a reproducible `securecheck-app:latest` artifact.
-- **Application orchestrated by Kubernetes (Stage 3):** Running `securecheck-app` as a `Deployment` behind a `NodePort` `Service` gives automatic self-healing, load balancing, and one-command scaling (2 -> 4 replicas) while connecting to `<VM_IP>:3306`.
+**How all three techniques work together (and where Docker is):**
+- **Virtual Machine (Stage 1) — Database Host:** Native `mysql.service` runs directly on the Ubuntu VM (`192.168.56.130:3306`, `/var/lib/mysql`). Stateful databases need durable disk storage and stable lifecycle isolation; keeping MySQL on the VM ensures data survives even if every Kubernetes Pod is deleted or scaled.
+- **Containers / Docker (Stage 2) — Application Packaging & Runtime:** Every Kubernetes Pod in Stage 4 runs the **Docker container image (`securecheck-app:latest`)** built from [`Dockerfile`](Dockerfile) (and Minikube itself runs with `--driver=docker`). Stage 2's standalone `docker run` containers on port `5000` are separate; in Hybrid mode, Docker's role is packaging the reproducible Flask + frontend container image inside each Pod.
+- **Kubernetes (Stage 3) — Orchestration:** Minikube runs `securecheck-app:latest` as a `Deployment` (`replicas: 2` -> `4`) behind `securecheck-service` (`NodePort: 30080`), providing self-healing, load balancing, and one-command scaling while connecting to the VM's MySQL at `192.168.56.130:3306`.
 
 ### 9.1 Hybrid Manifests (`k8s/hybrid/`)
 
@@ -402,7 +402,7 @@ sudo ufw status
 # sudo ufw allow from 192.168.49.0/24 to any port 3306 proto tcp
 ```
 
-### 9.3 Deploy & Test the Hybrid Model
+### 9.3 Deploy & CLI Test (Hybrid Mode)
 
 If Stage 3 (`k8s/`) is currently running in Minikube, stop Stage 3 first so there is no in-cluster `securecheck-db` Pod and `securecheck-app` runs solely in Hybrid mode:
 
@@ -439,20 +439,36 @@ kubectl rollout status deployment/securecheck-app
 kubectl get pods -l app=securecheck-app
 ```
 
-### 9.4 Switching Between Kubernetes-Only and Hybrid
+### 9.4 Verify Hybrid Mode Through the GUI (Windows Browser)
 
-- **Switch from Hybrid -> Kubernetes-Only (Stage 3):**
+1. Forward port `8080` on the VM to `securecheck-service`:
+   ```bash
+   kubectl port-forward --address 0.0.0.0 svc/securecheck-service 8080:5000
+   ```
+2. Open **`http://192.168.56.130:8080/`** in your Windows browser (or `minikube service securecheck-service --url` inside the VM).
+3. **Verify it is reading/writing the VM database (not an in-cluster DB):**
+   - Open `http://192.168.56.130:8080/analytics` (Hybrid) and `http://192.168.56.130/analytics` (Stage 1 VM Nginx) — both show the **exact same counts**, while Docker (`http://192.168.56.130:5000/analytics`) keeps its own separate counts.
+   - Submit a password check at `http://192.168.56.130:8080/` and refresh both `/analytics` pages — both increment together.
+   - In another terminal, confirm no `securecheck-db` Pod exists (`kubectl get pods`), delete a `securecheck-app` Pod (`kubectl delete pod <pod-name>`), and refresh `http://192.168.56.130:8080/analytics` — all data remains intact.
+
+### 9.5 Switching Between Kubernetes-Only (Stage 3) and Hybrid (Stage 4)
+
+- **Return to Kubernetes-Only (Stage 3):**
   ```bash
   kubectl delete -f k8s/hybrid/ --ignore-not-found
   kubectl apply -f k8s/
   kubectl rollout status deployment/securecheck-db
   kubectl rollout status deployment/securecheck-app
+  kubectl get deployments,pods,svc
   ```
-- **Switch from Kubernetes-Only -> Hybrid (Stage 4):**
+  *(You will now see `securecheck-db` running inside Kubernetes again alongside `securecheck-app`, and `http://192.168.56.130:8080/analytics` uses Kubernetes' `securecheck-mysql-pvc` instead of the VM's MySQL.)*
+
+- **Switch back to Hybrid (Stage 4):**
   ```bash
   kubectl delete -f k8s/ --ignore-not-found
   kubectl apply -f k8s/hybrid/
   kubectl rollout status deployment/securecheck-app
+  kubectl get deployments,pods,svc
   ```
 
 ---
