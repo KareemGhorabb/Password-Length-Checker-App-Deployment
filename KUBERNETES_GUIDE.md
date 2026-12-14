@@ -191,7 +191,7 @@ Running `kubectl rollout status deployment/securecheck-app` waits until all 4 Po
 # Scale back to 2 replicas
 kubectl scale deployment/securecheck-app --replicas=2
 
-# Remove all SecureCheck Kubernetes resources
+# Remove all Stage 3 Kubernetes-only resources
 kubectl delete -f k8s/
 
 # Stop Minikube without deleting the cluster
@@ -200,7 +200,28 @@ minikube stop
 
 ---
 
-## 6. Beginner Troubleshooting Cheat Sheet
+## 6. Stage 4 Hybrid Mode (`k8s/hybrid/`) — Kubernetes + Containers + VM
+
+In **Kubernetes-only mode** (`k8s/`), both Flask and MySQL run inside Minikube.
+In **Hybrid mode** (`k8s/hybrid/`), **only the Flask Pods run on Kubernetes** (`securecheck-app`, 2–4 replicas) and they connect over the network to the **native MySQL database on the Ubuntu VM** (`<VM_IP>:3306`).
+
+### Why Use Two Separate Folders (`k8s/` vs. `k8s/hybrid/`)?
+`kubectl apply -f k8s/` is **non-recursive**, so it ignores `k8s/hybrid/`. That lets you test each mode cleanly without mixing them:
+- **Kubernetes-only:** `kubectl delete -f k8s/hybrid/ --ignore-not-found && kubectl apply -f k8s/`
+- **Hybrid:** `kubectl delete -f k8s/ --ignore-not-found && kubectl apply -f k8s/hybrid/`
+
+### Cluster & Resource Inventory (At a Glance)
+
+| Mode | Clusters | Nodes | Deployments | Pods (Default -> Scaled) | Services | PVC (K8s Disk) | Database Location |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
+| **Stage 3 (Kubernetes-only)** | 1 (`minikube`) | 1 (`minikube`) | 2 (`securecheck-app`, `securecheck-db`) | 3 (`2 app + 1 db`) -> **5** (`4 app + 1 db`) | 2 (`securecheck-service`, `securecheck-db`) | 1 (`securecheck-mysql-pvc`, `1Gi`) | Inside Minikube (`securecheck-db` Pod) |
+| **Stage 4 (Hybrid)** | 1 (`minikube`) | 1 (`minikube`) | 1 (`securecheck-app`) | 2 (`2 app`) -> **4** (`4 app`) | 1 (`securecheck-service`) | 0 (uses VM disk) | Native `mysql.service` on Ubuntu VM (`/var/lib/mysql`) |
+
+*(Plus Kubernetes' built-in system Pods in the `kube-system` namespace—CoreDNS, etcd, kube-apiserver, storage-provisioner, etc.—which Minikube manages automatically.)*
+
+---
+
+## 7. Beginner Troubleshooting Cheat Sheet
 
 | Symptom | Likely Cause | Command to Inspect / Fix |
 | :--- | :--- | :--- |

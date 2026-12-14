@@ -31,7 +31,8 @@ project/
 ├── .env.example            # Template environment file
 ├── .gitignore
 ├── Dockerfile              # Container image definition for Flask + frontend
-├── k8s/                    # Kubernetes manifests (Deployment, Service, MySQL, PVC, ConfigMap, Secret)
+├── k8s/                    # Stage 3 Kubernetes-only manifests (App + in-cluster MySQL)
+│   └── hybrid/             # Stage 4 Hybrid manifests (App on K8s -> MySQL on VM)
 ├── KUBERNETES_GUIDE.md     # Beginner-friendly Kubernetes & Minikube walkthrough
 ├── deploy-ubuntu-nginx.sh  # Automated Ubuntu VM + Gunicorn + MySQL + Nginx setup
 ├── deploy-docker.sh        # Automated two-container Docker deployment script
@@ -322,19 +323,141 @@ kubectl get endpointslices -l kubernetes.io/service-name=securecheck-service
 
 *(Note: Immediately after `kubectl scale`, newly created Pods briefly appear as `0/1 Pending` / `Init:0/1` for a few seconds until `wait-for-mysql` and `/api/health` complete. Using `kubectl get endpointslices` avoids the `v1 Endpoints` deprecation warning in Kubernetes v1.33+.)*
 
-### 8.5 Scale Back or Clean Up
+### 8.5 Scale Back or Clean Up (Kubernetes-Only Mode)
 
 ```bash
 # Scale back down to 2 replicas
 kubectl scale deployment/securecheck-app --replicas=2
 
-# Or remove all deployed Kubernetes resources
+# Remove all Stage 3 Kubernetes-only resources
 kubectl delete -f k8s/
 ```
 
+*(Note: `kubectl apply -f k8s/` and `kubectl delete -f k8s/` are non-recursive, so they only affect Stage 3 Kubernetes-only files and never touch `k8s/hybrid/`.)*
+
 ---
 
-## 9. REST API Endpoints
+## 9. Running the Hybrid Deployment (VM + Containers + Kubernetes)
+
+The [`k8s/hybrid/`](k8s/hybrid/) directory implements **Stage 4 (Hybrid)** by combining all three deployment techniques without changing application code:
+
+```text
+Browser / curl
+      │
+      ▼  http://<minikube-ip>:30080
+┌──────────────────────────────────────────────────────────┐
+│ Kubernetes Service: securecheck-service (NodePort :30080)│
+│ Load-balances across Ready Pods in Minikube              │
+└──────────────┬─────────────────────────┬─────────────────┘
+               │                         │
+               ▼                         ▼
+┌──────────────────────────┐  ┌──────────────────────────┐
+│ Pod: securecheck-app-... │  │ Pod: securecheck-app-... │  (Stage 2 image on Stage 3 K8s)
+│ Container: securecheck-  │  │ Container: securecheck-  │
+│ app:latest (:5000)       │  │ app:latest (:5000)       │
+└──────────────┬───────────┘  └──────────────┬───────────┘
+               │                             │
+               └──────────────┬──────────────┘
+                              ▼  <VM_IP>:3306
+               ┌─────────────────────────────┐
+               │ Stage 1 Ubuntu VM           │
+               │ Native mysql.service (:3306)│
+               │ Storage: /var/lib/mysql     │
+               └─────────────────────────────┘
+```
+
+**Why each component is placed where it is:**
+- **Database on the Virtual Machine (Stage 1):** Stateful databases need durable disk storage and stable lifecycle isolation; keeping MySQL on the VM ensures data stays intact even if all Kubernetes Pods are deleted, restarted, or scaled.
+- **Application packaged as a Container Image (Stage 2):** `Dockerfile` bundles Python 3.12, Flask, and the frontend into a reproducible `securecheck-app:latest` artifact.
+- **Application orchestrated by Kubernetes (Stage 3):** Running `securecheck-app` as a `Deployment` behind a `NodePort` `Service` gives automatic self-healing, load balancing, and one-command scaling (2 -> 4 replicas) while connecting to `<VM_IP>:3306`.
+
+### 9.1 Hybrid Manifests (`k8s/hybrid/`)
+
+| File | Resource | Purpose |
+| :--- | :--- | :--- |
+| [`k8s/hybrid/configmap.yaml`](k8s/hybrid/configmap.yaml) | `ConfigMap` (`securecheck-hybrid-config`) | Sets `DB_HOST` to the Ubuntu VM IP address (`DB_PORT=3306`, `DB_NAME=securecheck`) |
+| [`k8s/hybrid/secret.yaml`](k8s/hybrid/secret.yaml) | `Secret` (`securecheck-hybrid-secrets`) | Stores `DB_USER` and `DB_PASSWORD` matching the VM's native MySQL user |
+| [`k8s/hybrid/app-deployment.yaml`](k8s/hybrid/app-deployment.yaml) | `Deployment` (`securecheck-app`) | 2-replica Flask Deployment with `wait-for-vm-mysql` initContainer and health probes |
+| [`k8s/hybrid/app-service.yaml`](k8s/hybrid/app-service.yaml) | `Service` (`securecheck-service`) | `NodePort` Service (`port: 5000` -> `nodePort: 30080`) |
+
+### 9.2 One-Time Ubuntu VM MySQL Preparation (Stage 1 DB Access)
+
+On the Ubuntu VM (`Docker-Host`), native MySQL listens only on `127.0.0.1` by default. Allow connections from the Minikube network and create the `'securecheck_user'@'%'` grant (Stage 1 Nginx/Gunicorn continues working via `127.0.0.1`):
+
+```bash
+# 1. Bind MySQL on all VM interfaces (so Minikube Pods can reach <VM_IP>:3306)
+sudo sed -i 's/^\s*bind-address\s*=.*/bind-address = 0.0.0.0/' /etc/mysql/mysql.conf.d/mysqld.cnf
+sudo systemctl restart mysql
+
+# 2. Grant access to securecheck_user from the Minikube/Docker network
+#    (Use the exact DB_PASSWORD configured in your VM .env file)
+sudo mysql -e "CREATE USER IF NOT EXISTS 'securecheck_user'@'%' IDENTIFIED BY 'YOUR_STRONG_PASSWORD';"
+sudo mysql -e "ALTER USER 'securecheck_user'@'%' IDENTIFIED BY 'YOUR_STRONG_PASSWORD';"
+sudo mysql -e "GRANT ALL PRIVILEGES ON securecheck.* TO 'securecheck_user'@'%';"
+sudo mysql -e "FLUSH PRIVILEGES;"
+
+# 3. If UFW firewall is active, allow MySQL traffic from Minikube/Docker subnets
+sudo ufw status
+# If active:
+# sudo ufw allow from 192.168.49.0/24 to any port 3306 proto tcp
+```
+
+### 9.3 Deploy & Test the Hybrid Model
+
+If Stage 3 (`k8s/`) is currently running in Minikube, stop Stage 3 first so there is no in-cluster `securecheck-db` Pod and `securecheck-app` runs solely in Hybrid mode:
+
+```bash
+# 1. Remove Stage 3 Kubernetes-only resources (ignore NotFound if clean)
+kubectl delete -f k8s/ --ignore-not-found
+
+# 2. Verify/update your Ubuntu VM IP in k8s/hybrid/configmap.yaml (pre-set to 192.168.56.130)
+#    If your VM IP differs, update DB_HOST in k8s/hybrid/configmap.yaml (and DB_PASSWORD in k8s/hybrid/secret.yaml)
+hostname -I
+
+# 3. Ensure securecheck-app:latest is built in Minikube and apply Hybrid manifests
+minikube image build -t securecheck-app:latest .
+kubectl apply -f k8s/hybrid/
+kubectl rollout status deployment/securecheck-app
+kubectl get deployments,pods,svc
+
+# 4. Verify Hybrid health and write a check through Kubernetes -> VM MySQL
+K8S_URL="$(minikube service securecheck-service --url)"
+curl -fsS "${K8S_URL}/api/health" && echo ""
+curl -fsS -X POST "${K8S_URL}/api/checks" -H "Content-Type: application/json" -d '{"category":"strong"}' && echo ""
+curl -fsS "${K8S_URL}/api/stats" && echo ""
+
+# 5. Confirm the row was written to the VM's native MySQL database
+sudo mysql -e "SELECT * FROM securecheck.daily_strength_stats;"
+
+# 6. Show data survives Pod deletion (self-healing) and scale 2 -> 4 replicas
+kubectl delete pod -l app=securecheck-app --wait=false
+kubectl rollout status deployment/securecheck-app
+curl -fsS "${K8S_URL}/api/stats" && echo ""
+
+kubectl scale deployment/securecheck-app --replicas=4
+kubectl rollout status deployment/securecheck-app
+kubectl get pods -l app=securecheck-app
+```
+
+### 9.4 Switching Between Kubernetes-Only and Hybrid
+
+- **Switch from Hybrid -> Kubernetes-Only (Stage 3):**
+  ```bash
+  kubectl delete -f k8s/hybrid/ --ignore-not-found
+  kubectl apply -f k8s/
+  kubectl rollout status deployment/securecheck-db
+  kubectl rollout status deployment/securecheck-app
+  ```
+- **Switch from Kubernetes-Only -> Hybrid (Stage 4):**
+  ```bash
+  kubectl delete -f k8s/ --ignore-not-found
+  kubectl apply -f k8s/hybrid/
+  kubectl rollout status deployment/securecheck-app
+  ```
+
+---
+
+## 10. REST API Endpoints
 
 | Method | Endpoint | Description |
 | :--- | :--- | :--- |
@@ -346,7 +469,7 @@ kubectl delete -f k8s/
 
 ---
 
-## 10. Running Automated Tests
+## 11. Running Automated Tests
 
 ```powershell
 python -m pytest backend\tests\test_api.py -v
