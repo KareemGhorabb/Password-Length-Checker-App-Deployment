@@ -1,0 +1,35 @@
+# Stage 4 (Hybrid): the database lives on the Stage 1 virtual machine, NOT in the cluster.
+#
+# A Service WITHOUT a selector has no Pods behind it, so Kubernetes does not
+# create Endpoints for it. We create the Endpoints object ourselves and point it
+# at the VM's IP address. Result: Pods keep using DB_HOST=securecheck-db (the
+# same name as in the pure-Kubernetes deployment), but the traffic goes to the VM.
+#
+# VM_IP_PLACEHOLDER is replaced by scripts/deploy-hybrid.sh (or edit it by hand).
+apiVersion: v1
+kind: Service
+metadata:
+  name: securecheck-db
+  labels:
+    app: securecheck-db
+    tier: external-vm
+spec:
+  type: ClusterIP
+  ports:
+    - name: mysql
+      port: 3306
+      targetPort: 3306
+---
+apiVersion: v1
+kind: Endpoints
+metadata:
+  name: securecheck-db        # must match the Service name
+  labels:
+    app: securecheck-db
+    tier: external-vm
+subsets:
+  - addresses:
+      - ip: VM_IP_PLACEHOLDER
+    ports:
+      - name: mysql
+        port: 3306

@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SecureCheck — Strength Analysis &amp; Statistics</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <div class="page-wrapper">
+        <header class="topbar">
+            <div class="brand">
+                <div class="brand-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+                        <path d="M9 12l2 2 4-4"></path>
+                    </svg>
+                </div>
+                <div>
+                    <h1>SecureCheck</h1>
+                    <p class="subtitle">Password Strength Analysis Dashboard</p>
+                </div>
+            </div>
+
+            <nav class="nav-links" aria-label="Primary Navigation">
+                <a href="index.html" class="nav-link">Password Checker</a>
+                <a href="analytics.html" class="nav-link active" aria-current="page">Analysis</a>
+            </nav>
+
+            <div class="status-group">
+                <!-- <span class="privacy-pill" title="Only anonymous daily category counts are stored">
+                    <span class="dot dot-shield"></span>
+                    Aggregated Counts Only
+                </span> -->
+                <span id="api-status-badge" class="api-badge api-checking" role="status">
+                    <span class="dot"></span>
+                    <span id="api-status-text">Checking API...</span>
+                </span>
+            </div>
+        </header>
+
+        <main class="single-column">
+            <section class="card dashboard-card" aria-labelledby="dashboard-heading">
+                <div class="card-header">
+                    <div>
+                        <h2 id="dashboard-heading">Password Strength Analysis</h2>
+                        <p class="card-desc">
+                            Aggregated daily statistics stored in MySQL. No passwords or individual check records are ever stored.
+                        </p>
+                    </div>
+                    <div class="header-actions">
+                       
+                        <button type="button" id="refresh-stats-btn" class="primary-btn ">
+                            Refresh Stats
+                        </button>
+                    </div>
+                </div>
+
+                <!-- KPI Cards -->
+                <div class="kpi-grid">
+                    <div class="kpi-card kpi-total">
+                        <span class="kpi-label">Total Checks</span>
+                        <span id="stat-total" class="kpi-value">0</span>
+                        <span class="kpi-sub">All recorded checks</span>
+                    </div>
+                    <div class="kpi-card kpi-weak">
+                        <span class="kpi-label">Weak</span>
+                        <span id="stat-weak" class="kpi-value">0</span>
+                        <span id="stat-weak-pct" class="kpi-sub">0% of total</span>
+                    </div>
+                    <div class="kpi-card kpi-medium">
+                        <span class="kpi-label">Medium</span>
+                        <span id="stat-medium" class="kpi-value">0</span>
+                        <span id="stat-medium-pct" class="kpi-sub">0% of total</span>
+                    </div>
+                    <div class="kpi-card kpi-strong">
+                        <span class="kpi-label">Strong</span>
+                        <span id="stat-strong" class="kpi-value">0</span>
+                        <span id="stat-strong-pct" class="kpi-sub">0% of total</span>
+                    </div>
+                </div>
+
+                <!-- Daily Statistics Chart -->
+                <div class="chart-container">
+                    <div class="chart-header">
+                        <h3>Daily Password Strength Distribution</h3>
+                        <div class="chart-legend">
+                            <span class="legend-item"><span class="legend-swatch swatch-weak"></span>Weak</span>
+                            <span class="legend-item"><span class="legend-swatch swatch-medium"></span>Medium</span>
+                            <span class="legend-item"><span class="legend-swatch swatch-strong"></span>Strong</span>
+                        </div>
+                    </div>
+                    <div class="canvas-wrapper">
+                        <canvas id="daily-stats-chart" aria-label="Daily password strength statistics chart"></canvas>
+                        <div id="chart-tooltip" class="chart-tooltip hidden"></div>
+                        <div id="chart-empty-state" class="chart-empty hidden">
+                            No daily statistics recorded yet. Check a password on the Password Checker page to generate your first data point.
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Daily Table -->
+                <div class="table-section">
+                    <h3>Recent Daily Records</h3>
+                    <div class="table-wrapper">
+                        <table class="stats-table">
+                            <thead>
+                                <tr>
+                                    <th>Date (UTC)</th>
+                                    <th>Weak</th>
+                                    <th>Medium</th>
+                                    <th>Strong</th>
+                                    <th>Total</th>
+                                </tr>
+                            </thead>
+                            <tbody id="daily-table-body">
+                                <tr>
+                                    <td colspan="5" class="table-empty">Loading statistics...</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </section>
+        </main>
+
+        <footer class="footer">
+            <p>SecureCheck — Privacy-First Password Strength Checker</p>
+        </footer>
+    </div>
+
+    <script src="script.js"></script>
+</body>
+</html>
