@@ -32,6 +32,7 @@ project/
 ├── .gitignore
 ├── Dockerfile              # Container image definition for Flask + frontend
 ├── k8s/                    # Kubernetes manifests (Deployment, Service, MySQL, PVC, ConfigMap, Secret)
+├── KUBERNETES_GUIDE.md     # Beginner-friendly Kubernetes & Minikube walkthrough
 ├── deploy-ubuntu-nginx.sh  # Automated Ubuntu VM + Gunicorn + MySQL + Nginx setup
 ├── deploy-docker.sh        # Automated two-container Docker deployment script
 ├── UBUNTU_SETUP.md         # Step-by-step manual Ubuntu + Nginx setup guide
@@ -253,51 +254,83 @@ DB_PASSWORD='YOUR_STRONG_PASSWORD' MYSQL_ROOT_PASSWORD='YOUR_ROOT_PASSWORD' ./de
 
 ## 8. Running on Kubernetes with Minikube (Ubuntu)
 
-The [`k8s/`](k8s/) directory contains the Kubernetes YAML manifests to deploy **SecureCheck** (2 Flask replicas behind a `NodePort` Service + persistent MySQL 8.0) on a local Minikube cluster.
+The [`k8s/`](k8s/) directory contains the Kubernetes YAML manifests to deploy **SecureCheck** as a **2-replica Flask Deployment** exposed via a **`NodePort` Service**, backed by a persistent **MySQL 8.0** Deployment.
 
-1. **Start a local cluster with Minikube (Docker driver on Ubuntu):**
-   ```bash
-   minikube start --driver=docker
-   minikube status
-   kubectl get nodes
-   ```
+> **New to Kubernetes?** Read [`KUBERNETES_GUIDE.md`](KUBERNETES_GUIDE.md) for a step-by-step explanation of Pods, Deployments, Services, EndpointSlices, ConfigMaps, Secrets, PVCs, and troubleshooting.
 
-2. **Build the application image directly into Minikube:**
-   ```bash
-   minikube image build -t securecheck-app:latest .
-   ```
-   *(Uses [`.dockerignore`](.dockerignore) to keep `.venv` and repository docs out of the build context.)*
+### 8.1 Kubernetes Manifests (`k8s/`)
 
-3. **Deploy MySQL and the 2-replica SecureCheck Deployment + Service:**
-   ```bash
-   kubectl apply -f k8s/
-   kubectl rollout status deployment/securecheck-db
-   kubectl rollout status deployment/securecheck-app
-   kubectl get deployments,pods,svc
-   ```
+| File | Resource | Purpose |
+| :--- | :--- | :--- |
+| [`k8s/configmap.yaml`](k8s/configmap.yaml) | `ConfigMap` | Non-sensitive app environment variables (`DB_HOST=securecheck-db`, `APP_PORT=5000`) |
+| [`k8s/mysql-init-configmap.yaml`](k8s/mysql-init-configmap.yaml) | `ConfigMap` | `schema.sql` mounted into MySQL on first startup |
+| [`k8s/secret.yaml`](k8s/secret.yaml) | `Secret` | Database user and password credentials (replace defaults outside Minikube) |
+| [`k8s/mysql-pvc.yaml`](k8s/mysql-pvc.yaml) | `PersistentVolumeClaim` | Persistent `1Gi` storage for `/var/lib/mysql` |
+| [`k8s/mysql-deployment.yaml`](k8s/mysql-deployment.yaml) | `Deployment` | Single-replica `mysql:8.0` database (`strategy: Recreate`) |
+| [`k8s/mysql-service.yaml`](k8s/mysql-service.yaml) | `Service` | Internal `ClusterIP` Service (`securecheck-db:3306`) |
+| [`k8s/app-deployment.yaml`](k8s/app-deployment.yaml) | `Deployment` | 2-replica `securecheck-app` Flask Deployment with MySQL wait initContainer and health probes |
+| [`k8s/app-service.yaml`](k8s/app-service.yaml) | `Service` | `NodePort` Service (`securecheck-service`, port `5000` -> `nodePort: 30080`) |
 
-4. **Expose and test the Service:**
-   ```bash
-   minikube service securecheck-service --url
-   curl "$(minikube service securecheck-service --url)/api/health"
-   ```
-   *(Or open `http://$(minikube ip):30080` directly in a browser on Ubuntu.)*
+### 8.2 Start Minikube, Build Image & Deploy (2 Replicas + Service)
 
-5. **Show self-healing (delete a Pod and observe replacement):**
-   ```bash
-   kubectl get pods -l app=securecheck-app
-   kubectl delete pod <pod-name>
-   kubectl get pods -l app=securecheck-app -w
-   ```
-   The `securecheck-app` ReplicaSet immediately schedules a new Pod to restore `2/2` Ready replicas.
+```bash
+# 1. Start a local cluster with Minikube (Docker driver on Ubuntu)
+minikube start --driver=docker
+minikube status
+kubectl get nodes
 
-6. **Show scaling (increase replicas from 2 to 4 with one command):**
-   ```bash
-   kubectl scale deployment/securecheck-app --replicas=4
-   kubectl get deployment securecheck-app
-   kubectl get pods -l app=securecheck-app
-   kubectl get endpoints securecheck-service
-   ```
+# 2. Build the application image directly into Minikube (uses .dockerignore)
+minikube image build -t securecheck-app:latest .
+
+# 3. Apply all Kubernetes manifests and wait for rollouts
+kubectl apply -f k8s/
+kubectl rollout status deployment/securecheck-db
+kubectl rollout status deployment/securecheck-app
+kubectl get deployments,pods,svc
+
+# 4. Expose and verify the Service
+minikube service securecheck-service --url
+curl "$(minikube service securecheck-service --url)/api/health"
+```
+
+*(You can also open `http://$(minikube ip):30080` directly in a browser on Ubuntu.)*
+
+### 8.3 Self-Healing (Delete a Pod & Observe Replacement)
+
+```bash
+kubectl get pods -l app=securecheck-app
+kubectl delete pod <pod-name>
+kubectl get pods -l app=securecheck-app -w
+```
+
+Deleting one Pod causes the `securecheck-app` ReplicaSet to immediately create a replacement Pod and restore `2/2` Ready replicas. Press `Ctrl+C` to exit watch mode.
+
+### 8.4 Scaling (2 -> 4 Replicas in One Command)
+
+```bash
+# Scale from 2 to 4 replicas
+kubectl scale deployment/securecheck-app --replicas=4
+
+# Wait for the new Pods to initialize and pass /api/health
+kubectl rollout status deployment/securecheck-app
+
+# Verify 4/4 Ready Pods and 4 active Service endpoints
+kubectl get deployment securecheck-app
+kubectl get pods -l app=securecheck-app
+kubectl get endpointslices -l kubernetes.io/service-name=securecheck-service
+```
+
+*(Note: Immediately after `kubectl scale`, newly created Pods briefly appear as `0/1 Pending` / `Init:0/1` for a few seconds until `wait-for-mysql` and `/api/health` complete. Using `kubectl get endpointslices` avoids the `v1 Endpoints` deprecation warning in Kubernetes v1.33+.)*
+
+### 8.5 Scale Back or Clean Up
+
+```bash
+# Scale back down to 2 replicas
+kubectl scale deployment/securecheck-app --replicas=2
+
+# Or remove all deployed Kubernetes resources
+kubectl delete -f k8s/
+```
 
 ---
 
