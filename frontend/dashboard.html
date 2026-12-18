@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SecureCheck — My Password Health &amp; Reuse Audit</title>
+    <link rel="stylesheet" href="style.css">
+    <link rel="stylesheet" href="auth.css">
+</head>
+<body>
+    <div class="page-wrapper">
+        <header class="topbar">
+            <div class="brand">
+                <div class="brand-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+                        <path d="M9 12l2 2 4-4"></path>
+                    </svg>
+                </div>
+                <div>
+                    <h1>SecureCheck</h1>
+                    <p class="subtitle">Personal Password Health &amp; Reuse Audit</p>
+                </div>
+            </div>
+
+            <nav class="nav-links" aria-label="Primary Navigation">
+                <a href="index.html" class="nav-link">Password Checker</a>
+                <a href="dashboard.html" class="nav-link active" aria-current="page">My Security</a>
+                <a id="nav-admin-link" href="admin.html" class="nav-link hidden">Admin Dashboard</a>
+                <a href="login.html" class="nav-link">Account</a>
+            </nav>
+
+            <div class="status-group">
+                <span id="api-status-badge" class="api-badge api-checking" role="status">
+                    <span class="dot"></span>
+                    <span id="api-status-text">Checking API...</span>
+                </span>
+            </div>
+        </header>
+
+        <main class="single-column">
+            <section id="dashboard-loading" class="card auth-card admin-notice">
+                <h2>Loading Your Security Dashboard...</h2>
+                <p class="card-desc">Verifying your session.</p>
+            </section>
+
+            <section id="dashboard-content" class="card hidden" aria-labelledby="my-health-heading">
+                <div class="card-header">
+                    <div>
+                        <h2 id="my-health-heading">My Password Health</h2>
+                        <p class="card-desc">
+                            Track your account password strength and detect reused passwords via keyed HMAC-SHA256 fingerprints (plaintext is never stored).
+                        </p>
+                    </div>
+                    <div class="header-actions">
+                        <span id="my-user-pill" class="role-badge role-user">user</span>
+                        <button type="button" id="dashboard-logout-btn" class="danger-btn">Log Out</button>
+                    </div>
+                </div>
+
+                <!-- Personal KPIs -->
+                <div class="kpi-grid">
+                    <div class="kpi-card kpi-total">
+                        <span class="kpi-label">Security Score</span>
+                        <span id="my-score" class="kpi-value">0%</span>
+                        <span id="my-total-sub" class="kpi-sub">0 audited accounts</span>
+                    </div>
+                    <div class="kpi-card kpi-strong">
+                        <span class="kpi-label">Strong</span>
+                        <span id="my-strong" class="kpi-value">0</span>
+                        <span class="kpi-sub">Well protected</span>
+                    </div>
+                    <div class="kpi-card kpi-medium">
+                        <span class="kpi-label">Medium</span>
+                        <span id="my-medium" class="kpi-value">0</span>
+                        <span class="kpi-sub">Can be stronger</span>
+                    </div>
+                    <div class="kpi-card kpi-weak">
+                        <span class="kpi-label">Weak</span>
+                        <span id="my-weak" class="kpi-value">0</span>
+                        <span class="kpi-sub">Needs update</span>
+                    </div>
+                </div>
+
+                <div id="reuse-summary-alert" class="reuse-banner hidden" role="alert"></div>
+
+                <!-- Add Audit Entry + CSPRNG Generator -->
+                <form id="audit-form" class="audit-form" novalidate>
+                    <div class="audit-grid">
+                        <div class="form-field">
+                            <label for="audit-label" class="input-label">Account Label</label>
+                            <input
+                                type="text"
+                                id="audit-label"
+                                class="text-input"
+                                placeholder="e.g., Gmail, University, Bank"
+                                maxlength="64"
+                                required
+                            >
+                        </div>
+
+                        <div class="form-field">
+                            <label for="audit-password" class="input-label">Password to Check</label>
+                            <div class="input-group">
+                                <input
+                                    type="password"
+                                    id="audit-password"
+                                    class="password-input"
+                                    placeholder="Enter or generate a password..."
+                                    autocomplete="off"
+                                    spellcheck="false"
+                                    required
+                                >
+                                <button
+                                    type="button"
+                                    id="audit-toggle-btn"
+                                    class="icon-btn"
+                                    aria-label="Show password"
+                                    aria-pressed="false"
+                                    title="Show / Hide Password"
+                                >
+                                    <svg id="audit-eye-open" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                        <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+                                        <circle cx="12" cy="12" r="3"></circle>
+                                    </svg>
+                                    <svg id="audit-eye-closed" class="hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                        <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"></path>
+                                        <line x1="1" y1="1" x2="23" y2="23"></line>
+                                    </svg>
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="audit-actions">
+                        <div class="audit-btn-group">
+                            <button type="button" id="generate-pw-btn" class="secondary-btn">
+                                Generate Strong Password
+                            </button>
+                            <button type="submit" id="save-audit-btn" class="primary-btn btn-sm">
+                                Check &amp; Save Audit
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- Live Strength Meter & Checklist -->
+                    <div class="strength-panel" aria-live="polite">
+                        <div class="strength-header">
+                            <span class="strength-title">Strength Result:</span>
+                            <span id="audit-strength-badge" class="strength-badge badge-idle">Not Checked</span>
+                        </div>
+                        <div class="meter-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="audit-strength-progressbar">
+                            <div id="audit-strength-fill" class="meter-fill"></div>
+                        </div>
+                        <p id="audit-strength-summary" class="strength-summary">
+                            Type or generate a password to see live requirements feedback, then click <strong>Check &amp; Save Audit</strong>.
+                        </p>
+                    </div>
+
+                    <div id="audit-feedback" class="submit-feedback hidden" role="status"></div>
+
+                    <div class="analysis-columns">
+                        <div class="analysis-box">
+                            <h3>Requirements Checklist</h3>
+                            <ul id="audit-requirements-list" class="checklist">
+                                <li data-rule="length"><span class="check-icon">○</span> At least 8 characters (12+ recommended)</li>
+                                <li data-rule="uppercase"><span class="check-icon">○</span> Uppercase letter (A–Z)</li>
+                                <li data-rule="lowercase"><span class="check-icon">○</span> Lowercase letter (a–z)</li>
+                                <li data-rule="number"><span class="check-icon">○</span> Number (0–9)</li>
+                                <li data-rule="special"><span class="check-icon">○</span> Special character (!@#$%^&amp;*)</li>
+                                <li data-rule="notCommon"><span class="check-icon">○</span> Not a common password</li>
+                                <li data-rule="noPatterns"><span class="check-icon">○</span> No predictable patterns</li>
+                            </ul>
+                        </div>
+
+                        <div class="analysis-box">
+                            <h3>Improvement Suggestions</h3>
+                            <ul id="audit-suggestions-list" class="suggestions">
+                                <li class="suggestion-muted">Enter a password to view personalized improvement tips.</li>
+                            </ul>
+                        </div>
+                    </div>
+                </form>
+
+                <!-- Audited Accounts Table -->
+                <div class="table-section">
+                    <h3>My Audited Accounts</h3>
+                    <div class="table-wrapper">
+                        <table class="stats-table">
+                            <thead>
+                                <tr>
+                                    <th>Account</th>
+                                    <th>Strength</th>
+                                    <th>Reuse Check</th>
+                                    <th>Checked At (UTC)</th>
+                                    <th>Action</th>
+                                </tr>
+                            </thead>
+                            <tbody id="audit-table-body">
+                                <tr>
+                                    <td colspan="5" class="table-empty">Loading your audits...</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </section>
+        </main>
+
+        <footer class="footer">
+            <p>SecureCheck — Privacy-First Password Strength Checker</p>
+        </footer>
+    </div>
+
+    <script src="script.js"></script>
+    <script src="dashboard.js"></script>
+</body>
+</html>

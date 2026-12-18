@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SecureCheck — Login</title>
+    <link rel="stylesheet" href="style.css">
+    <link rel="stylesheet" href="auth.css">
+</head>
+<body>
+    <div class="page-wrapper">
+        <header class="topbar">
+            <div class="brand">
+                <div class="brand-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+                        <path d="M9 12l2 2 4-4"></path>
+                    </svg>
+                </div>
+                <div>
+                    <h1>SecureCheck</h1>
+                    <p class="subtitle">Privacy-First Password Strength Checker</p>
+                </div>
+            </div>
+
+            <nav class="nav-links" aria-label="Primary Navigation">
+                <a href="index.html" class="nav-link">Password Checker</a>
+                <a href="login.html" class="nav-link active" aria-current="page">Login</a>
+                <a href="register.html" class="nav-link">Register</a>
+            </nav>
+
+            <div class="status-group">
+                <span id="api-status-badge" class="api-badge api-checking" role="status">
+                    <span class="dot"></span>
+                    <span id="api-status-text">Checking API...</span>
+                </span>
+            </div>
+        </header>
+
+        <main class="single-column">
+            <section class="card auth-card" aria-labelledby="login-heading">
+                <div class="card-header">
+                    <div>
+                        <h2 id="login-heading">Account Login</h2>
+                        <p class="card-desc">
+                            Sign in to manage your session. Admin accounts can open the analytics dashboard.
+                        </p>
+                    </div>
+                </div>
+
+                <!-- Shown when logged out -->
+                <div id="login-section">
+                    <form id="login-form" class="auth-form" novalidate>
+                        <div class="form-field">
+                            <label for="login-username" class="input-label">Username</label>
+                            <input
+                                type="text"
+                                id="login-username"
+                                class="text-input"
+                                placeholder="Enter your username"
+                                autocomplete="username"
+                                required
+                            >
+                        </div>
+
+                        <div class="form-field">
+                            <label for="login-password" class="input-label">Password</label>
+                            <input
+                                type="password"
+                                id="login-password"
+                                class="text-input"
+                                placeholder="Enter your password"
+                                autocomplete="current-password"
+                                required
+                            >
+                        </div>
+
+                        <button type="submit" id="login-btn" class="primary-btn auth-submit">
+                            Log In
+                        </button>
+                    </form>
+
+                    <div id="login-feedback" class="submit-feedback hidden" role="status"></div>
+
+                    <p class="auth-footer-link">
+                        Need a user account? <a href="register.html">Register here</a>
+                    </p>
+                </div>
+
+                <!-- Shown when logged in -->
+                <div id="session-section" class="hidden">
+                    <div class="session-box">
+                        <div class="session-row">
+                            <span class="session-label">Signed in as</span>
+                            <strong id="session-username">-</strong>
+                        </div>
+                        <div class="session-row">
+                            <span class="session-label">Role</span>
+                            <span id="session-role" class="role-badge">user</span>
+                        </div>
+                    </div>
+
+                    <div class="auth-actions">
+                        <a href="dashboard.html" class="primary-btn btn-sm nav-cta">
+                            My Security Dashboard
+                        </a>
+                        <a id="admin-dashboard-link" href="admin.html" class="secondary-btn nav-cta hidden">
+                            Open Admin Dashboard
+                        </a>
+                        <a href="index.html" class="secondary-btn nav-cta">Password Checker</a>
+                        <button type="button" id="logout-btn" class="danger-btn">
+                            Log Out
+                        </button>
+                    </div>
+
+                    <div id="logout-feedback" class="submit-feedback hidden" role="status"></div>
+
+                    <hr class="section-divider">
+
+                    <h3 class="subsection-title">Change Password</h3>
+                    <form id="change-pw-form" class="auth-form" novalidate>
+                        <div class="form-field">
+                            <label for="current-password" class="input-label">Current Password</label>
+                            <input
+                                type="password"
+                                id="current-password"
+                                class="text-input"
+                                placeholder="Enter current password"
+                                autocomplete="current-password"
+                                required
+                            >
+                        </div>
+                        <div class="form-field">
+                            <label for="new-password" class="input-label">New Password</label>
+                            <input
+                                type="password"
+                                id="new-password"
+                                class="text-input"
+                                placeholder="At least 6 characters"
+                                autocomplete="new-password"
+                                required
+                            >
+                        </div>
+                        <div class="form-field">
+                            <label for="confirm-new-password" class="input-label">Confirm New Password</label>
+                            <input
+                                type="password"
+                                id="confirm-new-password"
+                                class="text-input"
+                                placeholder="Re-enter new password"
+                                autocomplete="new-password"
+                                required
+                            >
+                        </div>
+                        <button type="submit" id="change-pw-btn" class="secondary-btn auth-submit">
+                            Update Password
+                        </button>
+                    </form>
+                    <div id="change-pw-feedback" class="submit-feedback hidden" role="status"></div>
+                </div>
+            </section>
+        </main>
+
+        <footer class="footer">
+            <p>SecureCheck — Privacy-First Password Strength Checker</p>
+        </footer>
+    </div>
+
+    <script src="script.js"></script>
+    <script src="auth.js"></script>
+</body>
+</html>

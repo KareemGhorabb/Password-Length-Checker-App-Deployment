@@ -8,7 +8,7 @@ import logging
 import os
 from pathlib import Path
 
-from flask import Flask, jsonify, request, send_from_directory
+from flask import Flask, jsonify, redirect, request, send_from_directory
 
 try:
     from flask_cors import CORS
@@ -17,6 +17,8 @@ except ImportError:
 
 from config import Config
 from database import check_db_connection, init_db
+from routes.audit import audit_bp
+from routes.auth import auth_bp
 from routes.checks import checks_bp
 from routes.statistics import statistics_bp
 
@@ -33,6 +35,10 @@ def create_app() -> Flask:
     """Create and configure the Flask application instance."""
     static_folder = str(FRONTEND_DIR) if FRONTEND_DIR.exists() else None
     app = Flask(__name__, static_folder=static_folder, static_url_path="")
+    app.config["SECRET_KEY"] = Config.get_secret_key()
+    app.config["SESSION_COOKIE_HTTPONLY"] = True
+    app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
+    app.config["SESSION_COOKIE_SECURE"] = False
 
     if CORS is not None:
         CORS(app, resources={r"/api/*": {"origins": "*"}})
@@ -45,6 +51,8 @@ def create_app() -> Flask:
                 response.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
             return response
 
+    app.register_blueprint(audit_bp)
+    app.register_blueprint(auth_bp)
     app.register_blueprint(checks_bp)
     app.register_blueprint(statistics_bp)
 
@@ -77,11 +85,38 @@ def create_app() -> Flask:
         return send_from_directory(FRONTEND_DIR, "index.html")
 
     @app.route("/analytics", methods=["GET"])
+    @app.route("/analytics.html", methods=["GET"])
     def serve_analytics():
-        """Serve the frontend analysis dashboard page when hosted by Flask."""
+        """Redirect legacy public analytics routes to the login page."""
+        return redirect("/login.html")
+
+    @app.route("/admin", methods=["GET"])
+    def serve_admin():
+        """Serve the admin dashboard page (API endpoints enforce admin role)."""
         if not FRONTEND_DIR.exists():
             return jsonify({"message": "SecureCheck API is running."}), 200
-        return send_from_directory(FRONTEND_DIR, "analytics.html")
+        return send_from_directory(FRONTEND_DIR, "admin.html")
+
+    @app.route("/login", methods=["GET"])
+    def serve_login():
+        """Serve the login page."""
+        if not FRONTEND_DIR.exists():
+            return jsonify({"message": "SecureCheck API is running."}), 200
+        return send_from_directory(FRONTEND_DIR, "login.html")
+
+    @app.route("/register", methods=["GET"])
+    def serve_register():
+        """Serve the registration page."""
+        if not FRONTEND_DIR.exists():
+            return jsonify({"message": "SecureCheck API is running."}), 200
+        return send_from_directory(FRONTEND_DIR, "register.html")
+
+    @app.route("/dashboard", methods=["GET"])
+    def serve_dashboard():
+        """Serve the personal security health dashboard for logged-in users."""
+        if not FRONTEND_DIR.exists():
+            return jsonify({"message": "SecureCheck API is running."}), 200
+        return send_from_directory(FRONTEND_DIR, "dashboard.html")
 
     @app.errorhandler(404)
     def handle_not_found(error):
