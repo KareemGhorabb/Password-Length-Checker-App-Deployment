@@ -6,7 +6,7 @@ of checked passwords (plaintext passwords are never stored).
 
 from datetime import date, datetime
 
-from sqlalchemy import BigInteger, Date, Integer, String, TIMESTAMP, func, text
+from sqlalchemy import BigInteger, Date, ForeignKey, Integer, String, TIMESTAMP, func, text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -69,3 +69,71 @@ class CheckedPassword(Base):
         server_default=func.current_timestamp(),
         index=True,
     )
+
+
+class User(Base):
+    """User account for authentication and role-based access control."""
+
+    __tablename__ = "users"
+
+    id: Mapped[int] = mapped_column(
+        BigInteger().with_variant(Integer, "sqlite"),
+        primary_key=True,
+        autoincrement=True,
+    )
+    username: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
+    role: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="user", server_default=text("'user'")
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP,
+        nullable=False,
+        server_default=func.current_timestamp(),
+    )
+
+    def to_dict(self) -> dict:
+        """Return safe user fields without exposing password_hash."""
+        return {
+            "id": self.id,
+            "username": self.username,
+            "role": self.role,
+            "created_at": self.created_at.isoformat() if self.created_at else None,
+        }
+
+
+class UserPasswordAudit(Base):
+    """Per-user labeled password audit entry storing only an HMAC reuse fingerprint."""
+
+    __tablename__ = "user_password_audits"
+
+    id: Mapped[int] = mapped_column(
+        BigInteger().with_variant(Integer, "sqlite"),
+        primary_key=True,
+        autoincrement=True,
+    )
+    user_id: Mapped[int] = mapped_column(
+        BigInteger().with_variant(Integer, "sqlite"),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    label: Mapped[str] = mapped_column(String(64), nullable=False)
+    category: Mapped[str] = mapped_column(String(16), nullable=False)
+    reuse_fingerprint: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    checked_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP,
+        nullable=False,
+        server_default=func.current_timestamp(),
+    )
+
+    def to_dict(self, is_reused: bool = False, reused_with: list[str] | None = None) -> dict:
+        """Return safe audit summary without exposing reuse_fingerprint."""
+        return {
+            "id": self.id,
+            "label": self.label,
+            "category": self.category,
+            "is_reused": is_reused,
+            "reused_with": reused_with or [],
+            "checked_at": self.checked_at.isoformat() if self.checked_at else None,
+        }

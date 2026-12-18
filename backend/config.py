@@ -4,6 +4,7 @@ Loads settings from environment variables (and an optional .env file)
 without hardcoding database passwords or sensitive credentials.
 """
 
+import hashlib
 import os
 from pathlib import Path
 from urllib.parse import quote_plus
@@ -55,3 +56,18 @@ class Config:
             f"mysql+pymysql://{encoded_user}:{encoded_password}"
             f"@{cls.DB_HOST}:{cls.DB_PORT}/{cls.DB_NAME}?charset=utf8mb4"
         )
+
+    @classmethod
+    def get_secret_key(cls) -> str:
+        """Return the Flask session secret key.
+
+        Uses SECRET_KEY if set; otherwise derives a deterministic key from
+        DB_PASSWORD so all Kubernetes replicas share the same signing key
+        without requiring extra environment variables.
+        """
+        explicit_secret = os.getenv("SECRET_KEY")
+        if explicit_secret:
+            return explicit_secret
+
+        seed = os.getenv("DB_PASSWORD") or cls.DB_PASSWORD or os.getenv("DATABASE_URL") or "securecheck-dev"
+        return hashlib.sha256(f"securecheck-session:{seed}".encode("utf-8")).hexdigest()

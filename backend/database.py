@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from werkzeug.security import generate_password_hash
 
 from config import Config
-from models import Base, CheckedPassword, DailyStrengthStat
+from models import Base, CheckedPassword, DailyStrengthStat, User, UserPasswordAudit
 
 logger = logging.getLogger(__name__)
 
@@ -81,6 +81,41 @@ def init_db(retries: int = 5, delay_seconds: int = 2) -> bool:
                                 PRIMARY KEY (id),
                                 INDEX idx_checked_passwords_category (category),
                                 INDEX idx_checked_passwords_checked_at (checked_at)
+                            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+                            """
+                        )
+                    )
+                    conn.execute(
+                        text(
+                            """
+                            CREATE TABLE IF NOT EXISTS users (
+                                id BIGINT NOT NULL AUTO_INCREMENT,
+                                username VARCHAR(64) NOT NULL,
+                                password_hash VARCHAR(255) NOT NULL,
+                                role VARCHAR(16) NOT NULL DEFAULT 'user',
+                                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                                PRIMARY KEY (id),
+                                UNIQUE KEY uq_users_username (username)
+                            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+                            """
+                        )
+                    )
+                    conn.execute(
+                        text(
+                            """
+                            CREATE TABLE IF NOT EXISTS user_password_audits (
+                                id BIGINT NOT NULL AUTO_INCREMENT,
+                                user_id BIGINT NOT NULL,
+                                label VARCHAR(64) NOT NULL,
+                                category VARCHAR(16) NOT NULL,
+                                reuse_fingerprint VARCHAR(64) NOT NULL,
+                                checked_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                                PRIMARY KEY (id),
+                                INDEX idx_user_audits_user_id (user_id),
+                                INDEX idx_user_audits_fingerprint (reuse_fingerprint),
+                                CONSTRAINT fk_user_audits_user
+                                    FOREIGN KEY (user_id) REFERENCES users (id)
+                                    ON DELETE CASCADE
                             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
                             """
                         )

@@ -9,6 +9,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from database import get_session, get_today_utc
 from models import DailyStrengthStat
+from routes.auth import require_admin
 
 logger = logging.getLogger(__name__)
 
@@ -16,6 +17,7 @@ statistics_bp = Blueprint("statistics", __name__, url_prefix="/api")
 
 
 @statistics_bp.route("/stats", methods=["GET"])
+@require_admin
 def get_stats():
     """Return overall totals and daily statistics for the dashboard."""
     try:
@@ -63,6 +65,7 @@ def get_stats():
 
 
 @statistics_bp.route("/stats/daily", methods=["GET"])
+@require_admin
 def get_daily_stats():
     """Return daily statistics ordered chronologically for chart rendering.
 

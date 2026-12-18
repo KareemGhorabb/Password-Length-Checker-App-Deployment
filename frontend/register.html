@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SecureCheck — Register</title>
+    <link rel="stylesheet" href="style.css">
+    <link rel="stylesheet" href="auth.css">
+</head>
+<body>
+    <div class="page-wrapper">
+        <header class="topbar">
+            <div class="brand">
+                <div class="brand-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+                        <path d="M9 12l2 2 4-4"></path>
+                    </svg>
+                </div>
+                <div>
+                    <h1>SecureCheck</h1>
+                    <p class="subtitle">Privacy-First Password Strength Checker</p>
+                </div>
+            </div>
+
+            <nav class="nav-links" aria-label="Primary Navigation">
+                <a href="index.html" class="nav-link">Password Checker</a>
+                <a href="login.html" class="nav-link">Login</a>
+                <a href="register.html" class="nav-link active" aria-current="page">Register</a>
+            </nav>
+
+            <div class="status-group">
+                <span id="api-status-badge" class="api-badge api-checking" role="status">
+                    <span class="dot"></span>
+                    <span id="api-status-text">Checking API...</span>
+                </span>
+            </div>
+        </header>
+
+        <main class="single-column">
+            <section class="card auth-card" aria-labelledby="register-heading">
+                <div class="card-header">
+                    <div>
+                        <h2 id="register-heading">Create User Account</h2>
+                        <p class="card-desc">
+                            Register a standard user account. Passwords are stored as salted cryptographic hashes.
+                        </p>
+                    </div>
+                </div>
+
+                <form id="register-form" class="auth-form" novalidate>
+                    <div class="form-field">
+                        <label for="register-username" class="input-label">Username</label>
+                        <input
+                            type="text"
+                            id="register-username"
+                            class="text-input"
+                            placeholder="Choose a username (3-64 chars)"
+                            autocomplete="username"
+                            required
+                        >
+                    </div>
+
+                    <div class="form-field">
+                        <label for="register-password" class="input-label">Password</label>
+                        <input
+                            type="password"
+                            id="register-password"
+                            class="text-input"
+                            placeholder="At least 6 characters"
+                            autocomplete="new-password"
+                            required
+                        >
+                    </div>
+
+                    <div class="form-field">
+                        <label for="register-confirm" class="input-label">Confirm Password</label>
+                        <input
+                            type="password"
+                            id="register-confirm"
+                            class="text-input"
+                            placeholder="Re-enter your password"
+                            autocomplete="new-password"
+                            required
+                        >
+                    </div>
+
+                    <button type="submit" id="register-btn" class="primary-btn auth-submit">
+                        Create Account
+                    </button>
+                </form>
+
+                <div id="register-feedback" class="submit-feedback hidden" role="status"></div>
+
+                <p class="auth-footer-link">
+                    Already have an account? <a href="login.html">Log in here</a>
+                </p>
+            </section>
+        </main>
+
+        <footer class="footer">
+            <p>SecureCheck — Privacy-First Password Strength Checker</p>
+        </footer>
+    </div>
+
+    <script src="script.js"></script>
+    <script src="auth.js"></script>
+</body>
+</html>
